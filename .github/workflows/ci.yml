@@ -58,7 +58,9 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     # The org's Mac runners while MACEM_MAC_RUNNER is set (never for a fork PR): either one while MACEM_KIT_RUNNER is set
     # too (EMSuite tools/ci-runner/README.md), else the first; else GitHub's macos-26.
-    runs-on: ${{ !github.event.pull_request.head.repo.fork && vars.MACEM_MAC_RUNNER && (vars.MACEM_KIT_RUNNER && fromJSON(vars.MACEM_KIT_RUNNER) || fromJSON(vars.MACEM_MAC_RUNNER)) || 'macos-26' }}
+    # The label `github-runner` on a pull request sends this job to GitHub's macos-26 (the Mac offline: suite rule of 9 Dec
+    # 2026, as Electron Microscopy Studio's #1296). Put it on before the push: the label is read from the event.
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && !contains(github.event.pull_request.labels.*.name, 'github-runner') && vars.MACEM_MAC_RUNNER && (vars.MACEM_KIT_RUNNER && fromJSON(vars.MACEM_KIT_RUNNER) || fromJSON(vars.MACEM_MAC_RUNNER)) || 'macos-26' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
