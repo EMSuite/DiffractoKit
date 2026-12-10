@@ -143,4 +143,54 @@ struct SpaceGroupTypeTests {
         #expect(structure.spaceGroupType?.number == 139)
         #expect(structure.spaceGroupType?.internationalSymbol == "I4/mmm")
     }
+
+    /// DiffractoKit#273: the operations of an IT number are a whole group of that type, for every number.
+    @Test func everyNumberGivesItsOwnGroup() throws {
+        for number in 1...230 {
+            let operations = try #require(SpaceGroupType.operations(number: number), "No. \(number)")
+            #expect(operations.first == SymmetryOperation(rotation: .identity, translation: .zero), "No. \(number)")
+            #expect(SpaceGroupType.of(operations)?.number == number, "No. \(number)")
+        }
+        #expect(SpaceGroupType.operations(number: 0) == nil)
+        #expect(SpaceGroupType.operations(number: 231) == nil)
+        // Orders from the International Tables: P1, P6_3/mmc, Fm-3m, Fd-3m, Ia-3d, R-3m on hexagonal axes.
+        for (number, order) in [(1, 1), (194, 24), (225, 192), (227, 192), (230, 96), (166, 36)] {
+            #expect(SpaceGroupType.operations(number: number)?.count == order, "No. \(number)")
+        }
+    }
+
+    /// DiffractoKit#273: the general reflection conditions from the number alone (International Tables A).
+    @Test func reflectionConditionsFromTheNumber() throws {
+        func allowed(_ number: Int, _ h: Int, _ k: Int, _ l: Int) throws -> Bool {
+            ReflectionList.isAllowed(MillerIndex(h, k, l), by: try #require(SpaceGroupType.operations(number: number)))
+        }
+        // P6_3/mmc (hcp): 000l only with l even; hhl (c glide) only with l even.
+        #expect(try !allowed(194, 0, 0, 1))
+        #expect(try allowed(194, 0, 0, 2))
+        #expect(try !allowed(194, 1, 1, 1))
+        #expect(try allowed(194, 1, 0, 1))
+        // Fd-3m (Si): F centring, and 0kl only with k + l = 4n (the d glide): 200 and 420 are absent, 222 is not a
+        // general absence (it is absent in Si by the atoms' special position only).
+        #expect(try !allowed(227, 2, 0, 0))
+        #expect(try !allowed(227, 4, 2, 0))
+        #expect(try !allowed(227, 1, 0, 0))
+        #expect(try allowed(227, 4, 0, 0))
+        #expect(try allowed(227, 2, 2, 0))
+        #expect(try allowed(227, 1, 1, 1))
+        #expect(try allowed(227, 2, 2, 2))
+        // Fm-3m: all odd or all even.
+        #expect(try allowed(225, 1, 1, 1))
+        #expect(try allowed(225, 2, 0, 0))
+        #expect(try !allowed(225, 1, 0, 0))
+        #expect(try !allowed(225, 2, 1, 0))
+        // R-3m on hexagonal axes: -h + k + l = 3n.
+        #expect(try allowed(166, 0, 0, 3))
+        #expect(try !allowed(166, 0, 0, 1))
+        #expect(try allowed(166, 1, 0, 1))
+        // P2_1/c (unique axis b): 0k0 with k even, h0l with l even.
+        #expect(try !allowed(14, 0, 1, 0))
+        #expect(try allowed(14, 0, 2, 0))
+        #expect(try !allowed(14, 1, 0, 1))
+        #expect(try allowed(14, 1, 0, 2))
+    }
 }

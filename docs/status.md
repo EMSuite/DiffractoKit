@@ -9,6 +9,8 @@ Live:
 - CIF import with symmetry detection and a completeness check by IT number, by symbol or by Hall symbol (a CIF with no
   operation loop is expanded from its Hall symbol, Hermann–Mauguin symbol or IT number, in pymatgen's setting, with a warning; an operation list that is not its space group is refused, and one that disagrees with the
   Hall symbol warns); space-group-free symmetry from the atoms; reflections and rings.
+- The operations of a space group from its IT number (`SpaceGroupType.operations(number:)`), so a phase known by its
+  number alone gets its reflection conditions (`ReflectionList.isAllowed`).
 - The space-group type the atoms show (`CrystalStructure.spaceGroupType`: IT number, spglib's short symbol and standard
   Hall number, the setting written in), equal to spglib on all 530 settings; the number a source states is kept beside it.
   A cell whose metric is more symmetric than its atoms (Amm2 written on a cube) is not named yet.

@@ -26,6 +26,18 @@ public struct SpaceGroupType: Sendable, Equatable, CustomStringConvertible {
 
     public var description: String { "\(internationalSymbol) (No. \(number))" }
 
+    /// Every operation of space group `number` (the IT number, 1 ... 230), centring translations included, in the setting
+    /// pymatgen's `SpaceGroup.from_int_number(number)` gives: the standard setting, hexagonal axes for the seven
+    /// rhombohedral groups, the first origin choice where the tables give two. Translations are in [0, 1) and the first
+    /// operation is the identity. nil for a number outside 1 ... 230.
+    ///
+    /// What a phase known only by its space group needs for the general reflection conditions: pass the result to
+    /// `ReflectionList.isAllowed(_:by:)`. A reflection condition does not depend on the origin choice.
+    public static func operations(number: Int) -> [SymmetryOperation]? {
+        guard (1...SpaceGroupTable.numberSettings.count).contains(number) else { return nil }
+        return try? HallSymbol.operations(SpaceGroupTable.hallSymbols[SpaceGroupTable.numberSettings[number - 1] - 1])
+    }
+
     /// The type of `operations` (a whole group, centring translations included, in the basis of one of spglib's 530
     /// settings with any origin); nil when they are no such group: a basis none of the settings uses (a reduced or
     /// rotated cell; use the conventional setting's operations), a set that is not closed, or translations that no
