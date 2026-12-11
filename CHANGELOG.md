@@ -4,6 +4,13 @@ All notable changes to DiffractoKit. Versions are semantic (0.x: a minor release
 reproduces, and against what, are in `docs/parity.md`. From 0.11.0 on, release-please writes each entry from the
 conventional-commit titles of the merged pull requests. The entries up to 0.10.0 use Keep a Changelog's sections (Added, Changed, Fixed, Removed, Migration).
 
+## [0.28.0](https://github.com/EMSuite/DiffractoKit/compare/0.27.0...0.28.0) (2026-12-11)
+
+
+### Features
+
+* the operations of a space group from its IT number ([#274](https://github.com/EMSuite/DiffractoKit/issues/274)) ([5596c41](https://github.com/EMSuite/DiffractoKit/commit/5596c418c8f740ac5cd4593dc035707f9468995a))
+
 ## [0.27.0](https://github.com/EMSuite/DiffractoKit/compare/0.26.0...0.27.0) (2026-11-27)
 
 
