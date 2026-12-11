@@ -38,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      github: ${{ steps.runner.outputs.github }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -50,6 +51,15 @@ jobs:
           else
             echo code=false >> "$GITHUB_OUTPUT"
           fi
+      # The pull request's labels as they are now, not as the event recorded them: so labelling a pull request
+      # `github-runner` and re-running its run moves `test` to GitHub's runner (a Release PR cannot be pushed to).
+      - id: runner
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          labels=$(gh api "repos/$GITHUB_REPOSITORY/issues/${{ github.event.pull_request.number }}/labels" --jq '.[].name' || true)
+          if grep -qx 'github-runner' <<< "$labels"; then echo github=true >> "$GITHUB_OUTPUT"; fi
 
   test:
     # On the pull request, on the push to main after the merge (so main cannot go red unnoticed), on a tag and by hand;
@@ -59,8 +69,9 @@ jobs:
     # The org's Mac runners while MACEM_MAC_RUNNER is set (never for a fork PR): either one while MACEM_KIT_RUNNER is set
     # too (EMSuite tools/ci-runner/README.md), else the first; else GitHub's macos-26.
     # The label `github-runner` on a pull request sends this job to GitHub's macos-26 (the Mac offline: suite rule of 9 Dec
-    # 2026, as Electron Microscopy Studio's #1296). Put it on before the push: the label is read from the event.
-    runs-on: ${{ !github.event.pull_request.head.repo.fork && !contains(github.event.pull_request.labels.*.name, 'github-runner') && vars.MACEM_MAC_RUNNER && (vars.MACEM_KIT_RUNNER && fromJSON(vars.MACEM_KIT_RUNNER) || fromJSON(vars.MACEM_MAC_RUNNER)) || 'macos-26' }}
+    # 2026, as Electron Microscopy Studio's #1296): read from the event, and by `changes` as it is now, so a label put on
+    # later counts on a re-run.
+    runs-on: ${{ !github.event.pull_request.head.repo.fork && !contains(github.event.pull_request.labels.*.name, 'github-runner') && needs.changes.outputs.github != 'true' && vars.MACEM_MAC_RUNNER && (vars.MACEM_KIT_RUNNER && fromJSON(vars.MACEM_KIT_RUNNER) || fromJSON(vars.MACEM_MAC_RUNNER)) || 'macos-26' }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
