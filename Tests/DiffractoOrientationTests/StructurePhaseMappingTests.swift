@@ -298,7 +298,7 @@ import DiffractoOrientation
             #expect(on.claims(at: i, peaks: scan[i]).filter { $0 == .matrix }.count == on.residual.removedCounts[i], "position \(i)")
         }
         // The fit within 0.005 of the planted stretch and scale: either moves the longest matrix disk by about 0.0035 1/Å, a
-        // sixth of the removal's tolerance. It is not exact, because beta'' disks near a matrix spot are paired too.
+        // sixth of the removal's tolerance. Mutation: beta'' disks near a matrix spot paired too (0.0055 low in every case).
         #expect(abs(fit.stretchRatio - ratio) < 0.005 && abs(fit.meanScale - scale * ratio.squareRoot()) < 0.005, "\(fit)")
         // With the distortion taken out the scan is the undistorted one, so it is held to that scan's result: every beta''
         // position found, none called in the matrix, no position without a verdict, no matrix disk left.

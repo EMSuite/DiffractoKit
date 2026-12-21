@@ -25,7 +25,7 @@ import DiffractoOrientation
         return u * simd_double2x2(diagonal: SIMD2(scale * ratio, scale)) * u.transpose
     }
 
-    static func fit(distortion: simd_double2x2, offDeg: Double = 0, keep: (SIMD2<Double>) -> Bool = { _ in true },
+    static func fit(distortion: simd_double2x2, offDeg: Double = 0, foreignInwardInvAngstrom: Double? = nil, keep: (SIMD2<Double>) -> Bool = { _ in true },
                     positions: Int = 16) throws -> MatrixSpotDistortion? {
         let al = try PhaseOrientationCandidate(name: "matrix", crystal: CrystalPresets.aluminum, kMax: reach)
         func orientation(_ deg: Double) -> simd_double3x3 {
@@ -33,7 +33,9 @@ import DiffractoOrientation
         }
         let truth = PhaseVectorMatcher.matrixSpots(reflections: al.reflections, orientation: orientation(12), excitationSlabInvAngstrom: 0.02)
             .filter { simd_length($0) > 0.15 && simd_length($0) < reach && keep($0) }
-        let peaks = ([SIMD2<Double>(0, 0)] + truth.map { distortion * $0 }).map { SIMD2(Double(origin) + $0.x / q, Double(origin) + $0.y / q) }
+        // A foreign disk beside every matrix disk, nearer to the centre by the given distance.
+        let foreign = foreignInwardInvAngstrom.map { inward in truth.map { $0 * (1 - inward / simd_length($0)) } } ?? []
+        let peaks = ([SIMD2<Double>(0, 0)] + (truth + foreign).map { distortion * $0 }).map { SIMD2(Double(origin) + $0.x / q, Double(origin) + $0.y / q) }
         let scan = [[SIMD2<Double>]](repeating: peaks, count: positions)
         let field = MatrixOrientationField(width: positions, height: 1, results: [OrientationResult](repeating: .empty, count: positions),
                                            orientations: [simd_double3x3?](repeating: orientation(12 + offDeg), count: positions))
@@ -68,6 +70,15 @@ import DiffractoOrientation
         let scaled = try #require(try Self.fit(distortion: Self.stretch(ratio: 1, axisDeg: 0, scale: 1.03)))
         #expect(abs(scaled.stretchRatio - 1) < 1e-6)
         #expect(abs(scaled.meanScale - 1.03) < 1e-6)
+    }
+
+    /// A foreign disk beside every matrix disk, 0.035 1/Å nearer the centre and so inside the pairing window, does not draw the
+    /// scale in: one disk is paired per predicted spot (DiffractoKit#282, where beta'' disks drew the scale 0.55 % low).
+    /// Mutation: every disk paired with its nearest spot (the scale comes back about 3 % low).
+    @Test(arguments: [1.0, 1.01]) func aPrecipitatesDisksBesideTheMatrixsDoNotMoveTheFit(_ ratio: Double) throws {
+        let d = try #require(try Self.fit(distortion: Self.stretch(ratio: ratio, axisDeg: 166.3), foreignInwardInvAngstrom: 0.035))
+        #expect(d.pairCount == 16 * 8)
+        #expect(abs(d.stretchRatio - ratio) < 1e-5 && abs(d.meanScale - ratio.squareRoot()) < 1e-5, "\(d.stretchRatio) \(d.meanScale)")
     }
 
     /// Refusals: spots along one line fix no stretch; too few pairs; lengths that disagree.
