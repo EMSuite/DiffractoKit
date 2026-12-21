@@ -20,7 +20,7 @@ import Foundation
 import simd
 import DiffractoCore
 
-/// The settings of ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:maximumWorkers:isCancelled:progress:)``.
+/// The settings of ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:positions:maximumWorkers:isCancelled:progress:)``.
 /// The tolerances mean what they mean in `PhaseVectorSettings` and `PhaseOrientationSearchSettings`, with the same defaults.
 public struct StructurePhaseMappingSettings: Sendable, Equatable {
     /// How far from the origin the detector records, Å⁻¹: the templates and reflections are built to it.
@@ -59,7 +59,7 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable {
     }
 }
 
-/// A phase given by its structure, for ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:maximumWorkers:isCancelled:progress:)``.
+/// A phase given by its structure, for ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:positions:maximumWorkers:isCancelled:progress:)``.
 public struct StructurePhase: Sendable {
     public let name: String
     public let crystal: CrystalStructure
@@ -74,12 +74,44 @@ public struct StructurePhase: Sendable {
     }
 }
 
-/// What ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:maximumWorkers:isCancelled:progress:)`` returns.
+/// Why ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:positions:maximumWorkers:isCancelled:progress:)``
+/// called no candidate phase at a position that it ran (``StructurePhaseMapping/noPhaseReasons``).
+public enum NoPhaseReason: UInt8, Sendable, CaseIterable {
+    /// Fewer than ``ACOMMatcher/minimumPeakCount`` (two) usable disks: neither the matrix nor a phase can be matched. The
+    /// direct beam, a disk past the longest vector in use and a non-finite position are not usable.
+    case tooFewDisks = 0
+    /// The matrix took the position's disks and left none, or one: too few to search. The verdict is the matrix by exclusion
+    /// (`.matrix`), except where the disks as a whole fit badly.
+    case matrixRemovalLeftTooFew = 1
+    /// Two disks or more were left and no candidate was accepted on them: the best score is past the cut-off, the matched disks
+    /// are the matrix's as well (the verdict is then `.matrix`), or the disks are the matrix's pattern displaced as a whole.
+    case noAcceptedMatch = 2
+
+    public var displayName: String {
+        switch self {
+        case .tooFewDisks: "Too few disks"
+        case .matrixRemovalLeftTooFew: "Nothing left after the matrix"
+        case .noAcceptedMatch: "No match good enough"
+        }
+    }
+}
+
+/// What ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:positions:maximumWorkers:isCancelled:progress:)`` returns.
 public struct StructurePhaseMapping: Sendable {
     /// The verdict of every position. Phase 0 is the matrix, phase k + 1 the k-th candidate. No verdict comes from a
     /// reference-library entry, so every `entryIndex` and the map's `matrixEntryIndex` are −1; `score`, `matchedCount`
     /// and `survivingCount` are the final verdict's, `removedCount` the removal's.
+    ///
+    /// A position that was not run (`wasRun`) keeps the default result, whose verdict is `.noData`: read `wasRun` before
+    /// counting that verdict as a pattern without disks.
     public let map: PhaseMap
+    /// Which positions were run, row-major: the choice the run was given, all true without one. A position that was not run has
+    /// no matrix orientation, an empty `residual` and no reason.
+    public let wasRun: [Bool]
+    /// Why no candidate phase was called, row-major; nil where one was (`.indexed`) and where the position was not run. A
+    /// position that reads as the matrix has a reason too, usually ``NoPhaseReason/matrixRemovalLeftTooFew``: read it with
+    /// `map`'s verdict, which says whether the position is the matrix, not indexed or without disks.
+    public let noPhaseReasons: [NoPhaseReason?]
     /// The matrix orientation field after the grain rule.
     public let matrixField: MatrixOrientationField
     /// How many positions the grain rule changed.
@@ -108,7 +140,8 @@ public struct StructurePhaseMapping: Sendable {
     /// no library entry, so the replay of ``PhaseVectorMatcher/claims(peaks:originX:originY:invAngstromPerPixel:settings:matrixEntry:result:library:)``
     /// has nothing to read; this replays the run from what it kept.
     ///
-    /// - A peak the run could not use (inside the direct beam, past the cut) is `.notMatched`.
+    /// - A peak the run could not use (inside the direct beam, past the cut) is `.notMatched`, and so is every peak of a position
+    ///   that was not run.
     /// - A peak the removal took is `.matrix`: the position's own matrix spots and, where two grains overlap along the beam, a
     ///   neighbouring grain's (`residual`), so the count is `removedCounts`.
     /// - Otherwise a peak within the pair radius of a spot the called phase predicts at the orientation the classification
@@ -124,6 +157,7 @@ public struct StructurePhaseMapping: Sendable {
     public func claims(at position: Int, peaks: [SIMD2<Double>]) -> [PhaseDiskClaim] {
         guard map.results.indices.contains(position), residual.scan.indices.contains(position),
               classification.verdicts.indices.contains(position) else { return [] }
+        guard wasRun[position] else { return peaks.map { _ in .notMatched } }
         // What the removal left, as a multiset of the same pixel positions.
         var left: [SIMD2<Double>: Int] = [:]
         for p in residual.scan[position] { left[p, default: 0] += 1 }
@@ -161,19 +195,32 @@ extension PhaseVectorMatcher {
     ///   - scan: every position's peaks, row-major, in detector pixels.
     ///   - matrix: the matrix phase.
     ///   - candidates: the phases to look for, each structure once.
+    ///   - positions: the positions to run, row-major, one value per position (a rectangle is such a choice); nil (the default)
+    ///     runs every position. The others are treated as if they lay outside the scan: they cost no matching, and
+    ///     ``StructurePhaseMapping/wasRun`` says which they are. The template match of a position reads that
+    ///     position alone, so it does not depend on the choice. What reads other positions does: the grain rule and the
+    ///     neighbouring grains of the removal (within `neighbourhoodRadius`), the neighbour rule, and the relationships, which
+    ///     are learned from the chosen positions only (a choice with fewer than `minimumPositions` strong positions of a
+    ///     phase teaches none, and that phase keeps its free-search verdicts). A choice that is a rectangle gives the
+    ///     numbers of the scan cut to that rectangle.
     ///   - progress: 0 to 1; the matrix step reports up to 0.6, the regularization and the removal at 0.7 and 0.75, and the two
     ///     passes from 0.75 to 1 as they go (their search about every 1 % of the scan), so a long search is never shown as stalled.
-    /// - Returns: nil when the scan's size does not fit, there is no candidate, or the run was cancelled.
+    /// - Returns: nil when the scan's size or that of `positions` does not fit, there is no candidate, or the run was cancelled.
     /// - Throws: ``ACOMError`` when a structure is refused or its Laue class cannot be determined.
     public static func mapFromStructures(scan: [[SIMD2<Double>]], scanWidth: Int, scanHeight: Int,
                                          matrix: StructurePhase, candidates: [StructurePhase],
                                          settings: StructurePhaseMappingSettings,
                                          originX: Float, originY: Float, invAngstromPerPixel: Double,
+                                         positions chosen: [Bool]? = nil,
                                          maximumWorkers: Int? = nil,
                                          isCancelled: (@Sendable () -> Bool)? = nil,
                                          progress: (@Sendable (Double) -> Void)? = nil) throws(ACOMError) -> StructurePhaseMapping? {
         let (positions, overflow) = scanWidth.multipliedReportingOverflow(by: scanHeight)
         guard scanWidth > 0, scanHeight > 0, !overflow, scan.count == positions, !candidates.isEmpty else { return nil }
+        if let chosen, chosen.count != positions { return nil }
+        // A position that is not chosen is handed on without a peak: every step then has nothing to do there.
+        var run = scan
+        if let chosen { for i in run.indices where !chosen[i] { run[i] = [] } }
         let reach = settings.reachInvAngstrom, cut = settings.maximumVectorInvAngstrom
         let beam = settings.directBeamRadiusInvAngstrom
 
@@ -191,22 +238,24 @@ extension PhaseVectorMatcher {
         // 1. the matrix of every position.
         let matrixProgress: (@Sendable (Double) -> Void)?
         if let progress { matrixProgress = { fraction in progress(0.6 * fraction) } } else { matrixProgress = nil }
-        guard let raw = matrixOrientations(scan: scan, scanWidth: scanWidth, scanHeight: scanHeight, matcher: matrixCandidate.matcher,
+        guard let raw = matrixOrientations(scan: run, scanWidth: scanWidth, scanHeight: scanHeight, matcher: matrixCandidate.matcher,
                                            originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                                            directBeamRadiusInvAngstrom: beam, maximumVectorInvAngstrom: cut,
                                            maximumWorkers: maximumWorkers, isCancelled: isCancelled,
                                            progress: matrixProgress) else { return nil }
         // 2. the grain rule with the spot test.
-        guard let regular = regularizingMatrixOrientations(raw, scan: scan, matcher: matrixCandidate.matcher,
+        guard let regular = regularizingMatrixOrientations(raw, scan: run, matcher: matrixCandidate.matcher,
                                                            originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                                                            directBeamRadiusInvAngstrom: beam, maximumVectorInvAngstrom: cut,
-                                                           neighbourhoodRadius: settings.neighbourhoodRadius,
+                                                           neighbourhoodRadius: settings.neighbourhoodRadius, keepFraction: 0.9,
                                                            explainedBy: matrixCandidate.reflections,
-                                                           toleranceInvAngstrom: settings.matrixToleranceInvAngstrom) else { return nil }
+                                                           toleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
+                                                           excitationSlabInvAngstrom: matrixRemovalSlabInvAngstrom,
+                                                           chosen: chosen) else { return nil }
         if isCancelled?() == true { return nil }
         progress?(0.7)
         // 3. the removal.
-        guard let residual = removingMatrixSpots(scan: scan, field: regular.field, reflections: matrixCandidate.reflections,
+        guard let residual = removingMatrixSpots(scan: run, field: regular.field, reflections: matrixCandidate.reflections,
                                                  originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                                                  toleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
                                                  directBeamRadiusInvAngstrom: beam, maximumVectorInvAngstrom: cut,
@@ -224,12 +273,23 @@ extension PhaseVectorMatcher {
         guard let two = classifyInTwoPasses(residual: residual, matrixOrientations: corrected, phases: phases,
                                             matrixSymmetry: matrixSymmetry, settings: search,
                                             originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
-                                            matrixReflections: matrixCandidate.reflections, scan: scan, scanWidth: scanWidth,
+                                            matrixReflections: matrixCandidate.reflections, scan: run, scanWidth: scanWidth,
                                             usesNeighbourSupport: settings.usesNeighbourSupport,
                                             minimumPositions: settings.minimumPositions,
                                             matrixToleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
                                             maximumWorkers: maximumWorkers, isCancelled: isCancelled,
                                             progress: passesProgress) else { return nil }
+
+        let wasRun = chosen ?? [Bool](repeating: true, count: positions)
+        let coordinates = PeakCoordinates.detectorPixels(originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel)
+        func usableCount(_ peaks: [SIMD2<Double>]) -> Int {
+            experimentalVectors(peaks: peaks, coordinates: coordinates, directBeamRadiusInvAngstrom: beam, maximumVectorInvAngstrom: cut).count
+        }
+        let reasons: [NoPhaseReason?] = two.verdicts.enumerated().map { i, v -> NoPhaseReason? in
+            guard wasRun[i], v.verdict != .indexed else { return nil }
+            if usableCount(run[i]) < ACOMMatcher.minimumPeakCount { return .tooFewDisks }
+            return usableCount(residual.scan[i]) <= search.directMatrixMaximumVectors ? .matrixRemovalLeftTooFew : .noAcceptedMatch
+        }
 
         var map = PhaseMap(width: scanWidth, height: scanHeight, matrixEntryIndex: -1,
                            phaseNames: [matrix.name] + candidates.map(\.name), matrixPhaseIndex: 0)
@@ -252,12 +312,12 @@ extension PhaseVectorMatcher {
             map.results[i] = r
         }
         progress?(1)
-        return StructurePhaseMapping(map: map, matrixField: regular.field, regularizedPositionCount: regular.changedPositions.count,
+        return StructurePhaseMapping(map: map, wasRun: wasRun, noPhaseReasons: reasons, matrixField: regular.field,
+                                     regularizedPositionCount: regular.changedPositions.count,
                                      matrixOrientations: corrected, residual: residual, classification: two,
                                      matrixSymmetry: matrixSymmetry, candidateSymmetries: phases.map(\.symmetry),
                                      settings: settings,
-                                     coordinates: .detectorPixels(originX: originX, originY: originY,
-                                                                  invAngstromPerPixel: invAngstromPerPixel),
+                                     coordinates: coordinates,
                                      matrixReflections: matrixCandidate.reflections,
                                      candidateReflections: phases.map(\.candidate.reflections),
                                      candidateSlabsInvAngstrom: phases.map(\.candidate.excitationSlabInvAngstrom))
