@@ -160,10 +160,11 @@ import DiffractoOrientation
 
     /// The Al + beta'' run every test of the choice and of the reasons makes.
     static func map(_ scan: [[SIMD2<Double>]], width: Int, height: Int, positions: [Bool]? = nil,
-                    neighbourSupport: Bool = false, workers: Int? = nil) throws -> StructurePhaseMapping? {
+                    neighbourSupport: Bool = false, workers: Int? = nil, fitsDistortion: Bool = false) throws -> StructurePhaseMapping? {
         var settings = StructurePhaseMappingSettings(reachInvAngstrom: reach)
         settings.minimumPositions = 10
         settings.usesNeighbourSupport = neighbourSupport
+        settings.usesFittedMatrixDistortion = fitsDistortion
         return try PhaseVectorMatcher.mapFromStructures(
             scan: scan, scanWidth: width, scanHeight: height,
             matrix: StructurePhase(name: "Al", crystal: CrystalPresets.aluminum),
@@ -244,6 +245,60 @@ import DiffractoOrientation
             }
         }
         #expect(Set(NoPhaseReason.allCases.map(\.displayName)).count == NoPhaseReason.allCases.count)
+    }
+
+    /// What a run made of the planted scan.
+    struct Tally: CustomStringConvertible {
+        var phaseFound = 0, phasePlanted = 0, falsePhase = 0, matrixPlanted = 0, notIndexed = 0, matrixDisksLeft = 0
+        var relationshipOffDeg = Double.nan
+        var description: String {
+            "beta'' found \(phaseFound)/\(phasePlanted), matrix called beta'' \(falsePhase)/\(matrixPlanted), not indexed \(notIndexed), "
+                + "matrix disks left at matrix positions \(matrixDisksLeft), relationship \(String(format: "%.2f", relationshipOffDeg)) deg off"
+        }
+
+        init(_ run: StructurePhaseMapping, _ p: Planted) {
+            for (i, kind) in p.kind.enumerated() {
+                let r = run.map.results[i]
+                if r.verdict == .notIndexed || r.verdict == .noData { notIndexed += 1 }
+                if kind == "matrix" {
+                    matrixPlanted += 1
+                    if r.verdict == .indexed { falsePhase += 1 }
+                    matrixDisksLeft += run.residual.scan[i].count - 1     // the direct beam always stays
+                } else {
+                    phasePlanted += 1
+                    if r.verdict == .indexed, r.phaseIndex == 1 { phaseFound += 1 }
+                }
+            }
+            if let learned = run.classification.relationships[0].max(by: { $0.positionCount < $1.positionCount }) {
+                relationshipOffDeg = PhaseVectorMatcher.relationDistance(learned.relation, p.relation, matrixSymmetry: p.matrixSymmetry,
+                                                                         precipitateSymmetry: p.precipitateSymmetry) * 180 / .pi
+            }
+        }
+    }
+
+    /// The matrix removal with the fitted distortion (DiffractoKit#282), off and on, on the planted scan with every disk
+    /// carried by a stretch along 166.3 degrees and a scale error. The longest matrix disk in reach is {220} at 0.70 1/Å, so a
+    /// stretch of 1 % moves none by more than 0.007 1/Å, well inside the removal's 0.02; 5 % moves it by up to 0.035.
+    @Test(arguments: [(1.0, 1.0), (1.01, 1.0), (1.03, 1.0), (1.05, 1.0), (1.01, 1.03)])
+    func theRemovalWithTheFittedDistortion(_ ratio: Double, _ scale: Double) throws {
+        let p = try Self.planted()
+        let distortion = MatrixSpotDistortionTests.stretch(ratio: ratio, axisDeg: 166.3, scale: scale)
+        let centre = SIMD2(Double(Self.origin), Double(Self.origin))
+        let scan = p.scan.map { peaks in peaks.map { centre + distortion * ($0 - centre) } }
+        let off = try #require(try Self.map(scan, width: Self.side, height: Self.side))
+        let on = try #require(try Self.map(scan, width: Self.side, height: Self.side, fitsDistortion: true))
+        let without = Tally(off, p), with = Tally(on, p)
+        #expect(off.matrixDistortion == nil)
+        let fit = try #require(on.matrixDistortion)
+        print("FITTED DISTORTION | stretch \(ratio) scale \(scale) | off: \(without)")
+        print("FITTED DISTORTION | stretch \(ratio) scale \(scale) | on:  \(with) | fitted stretch \(fit.stretchRatio) at \(fit.stretchAxisRad * 180 / .pi) deg, mean scale \(fit.meanScale), \(fit.pairCount) pairs, residual \(fit.residualInvAngstrom)")
+        // The residual is given in the measured positions, and the claims replay the run.
+        for i in scan.indices {
+            #expect(on.residual.scan[i].count + on.residual.removedCounts[i] == scan[i].count && on.residual.scan[i].allSatisfy { scan[i].contains($0) })
+            #expect(on.claims(at: i, peaks: scan[i]).filter { $0 == .matrix }.count == on.residual.removedCounts[i], "position \(i)")
+        }
+        #expect(with.matrixDisksLeft == 0 && with.falsePhase == 0, "\(with)")
+        if ratio == 1.05 { #expect(without.matrixDisksLeft > 0, "without the fit the stretch leaves matrix disks: \(without)") }
     }
 
     /// DiffractoKit#130: which disk each phase claimed, from the orientations the run found (a map from the structures records no

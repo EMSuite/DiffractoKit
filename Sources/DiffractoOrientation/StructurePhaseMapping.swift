@@ -42,11 +42,19 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable {
     public var usesNeighbourSupport: Bool
     /// The fewest strong positions a relationship is learned from.
     public var minimumPositions: Int
+    /// The matrix removal takes the detector's distortion into account (off by default): the stretch and the scale error are
+    /// fitted on the matrix's spots over the scan (``PhaseVectorMatcher/matrixSpotDistortion(scan:field:reflections:originX:originY:invAngstromPerPixel:pairRadiusInvAngstrom:excitationSlabInvAngstrom:directBeamRadiusInvAngstrom:maximumVectorInvAngstrom:minimumPairs:)``,
+    /// at its defaults) and taken out of the disk positions before the removal, so that a matrix disk far from the centre is
+    /// not left behind because the stretch moved it past `matrixToleranceInvAngstrom`. The two passes read the same corrected
+    /// positions: they compare the same disks with the same matrix spots. The matrix match and the grain rule come before the
+    /// fit and read the positions as measured. Without a fit (too few pairs, one row of spots) the run is the one with the
+    /// option off. What it does to planted scans is in docs/parity.md.
+    public var usesFittedMatrixDistortion: Bool
 
     public init(reachInvAngstrom: Double, maximumVectorInvAngstrom: Double = 0, matrixToleranceInvAngstrom: Double = 0.02,
                 pairRadiusInvAngstrom: Double = 0.02, residualCutoffInvAngstrom: Double = 0.07,
                 directBeamRadiusInvAngstrom: Double = 0.15, neighbourhoodRadius: Int = 2, usesNeighbourSupport: Bool = false,
-                minimumPositions: Int = 20) {
+                minimumPositions: Int = 20, usesFittedMatrixDistortion: Bool = false) {
         self.reachInvAngstrom = reachInvAngstrom
         self.maximumVectorInvAngstrom = maximumVectorInvAngstrom
         self.matrixToleranceInvAngstrom = matrixToleranceInvAngstrom
@@ -56,6 +64,7 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable {
         self.neighbourhoodRadius = neighbourhoodRadius
         self.usesNeighbourSupport = usesNeighbourSupport
         self.minimumPositions = minimumPositions
+        self.usesFittedMatrixDistortion = usesFittedMatrixDistortion
     }
 }
 
@@ -119,8 +128,12 @@ public struct StructurePhaseMapping: Sendable {
     /// The matrix orientation of every position with the removal's in-plane correction applied: the one the
     /// relationships and the variants are built on.
     public let matrixOrientations: [simd_double3x3?]
-    /// The scan after the matrix removal.
+    /// The scan after the matrix removal, in the input's detector positions.
     public let residual: MatrixResidualScan
+    /// The distortion the removal and the two passes took out of the disk positions; nil with
+    /// ``StructurePhaseMappingSettings/usesFittedMatrixDistortion`` off or where nothing could be fitted. The orientations
+    /// then predict the pattern without the stretch and the scale error.
+    public let matrixDistortion: MatrixSpotDistortion?
     /// The two passes: final and free-search verdicts (their `phaseIndex` counts the candidates from 0), the learned
     /// relationships, the angles to them.
     public let classification: TwoPassClassification
@@ -132,6 +145,7 @@ public struct StructurePhaseMapping: Sendable {
     /// candidate's reflections and each candidate's excitation slab, as the run used them.
     let settings: StructurePhaseMappingSettings
     let coordinates: PeakCoordinates
+    let correction: PeakCorrection?
     let matrixReflections: [ACOMReflection]
     let candidateReflections: [[ACOMReflection]]
     let candidateSlabsInvAngstrom: [Double]
@@ -174,7 +188,7 @@ public struct StructurePhaseMapping: Sendable {
             let kept = (left[peak] ?? 0) > 0
             if kept { left[peak]! -= 1 }
             guard let u = PhaseVectorMatcher.experimentalVector(
-                peak: peak, coordinates: coordinates, directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom,
+                peak: correction?.corrected(peak) ?? peak, coordinates: coordinates, directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom,
                 maximumVectorInvAngstrom: settings.maximumVectorInvAngstrom)
             else { return .notMatched }
             if !kept { return .matrix }
@@ -254,8 +268,17 @@ extension PhaseVectorMatcher {
                                                            chosen: chosen) else { return nil }
         if isCancelled?() == true { return nil }
         progress?(0.7)
-        // 3. the removal.
-        guard let residual = removingMatrixSpots(scan: run, field: regular.field, reflections: matrixCandidate.reflections,
+        // 3. the removal, on the disk positions without the detector's distortion when that is asked for.
+        var distortion: MatrixSpotDistortion?
+        if settings.usesFittedMatrixDistortion {
+            distortion = matrixSpotDistortion(scan: run, field: regular.field, reflections: matrixCandidate.reflections,
+                                              originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+                                              directBeamRadiusInvAngstrom: beam, maximumVectorInvAngstrom: cut)
+        }
+        let correction = distortion.flatMap { PeakCorrection($0, originX: originX, originY: originY) }
+        let used = correction.map { c in run.map { $0.map(c.corrected) } } ?? run
+        if isCancelled?() == true { return nil }
+        guard let residual = removingMatrixSpots(scan: used, field: regular.field, reflections: matrixCandidate.reflections,
                                                  originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                                                  toleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
                                                  directBeamRadiusInvAngstrom: beam, maximumVectorInvAngstrom: cut,
@@ -273,7 +296,7 @@ extension PhaseVectorMatcher {
         guard let two = classifyInTwoPasses(residual: residual, matrixOrientations: corrected, phases: phases,
                                             matrixSymmetry: matrixSymmetry, settings: search,
                                             originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
-                                            matrixReflections: matrixCandidate.reflections, scan: run, scanWidth: scanWidth,
+                                            matrixReflections: matrixCandidate.reflections, scan: used, scanWidth: scanWidth,
                                             usesNeighbourSupport: settings.usesNeighbourSupport,
                                             minimumPositions: settings.minimumPositions,
                                             matrixToleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
@@ -287,7 +310,7 @@ extension PhaseVectorMatcher {
         }
         let reasons: [NoPhaseReason?] = two.verdicts.enumerated().map { i, v -> NoPhaseReason? in
             guard wasRun[i], v.verdict != .indexed else { return nil }
-            if usableCount(run[i]) < ACOMMatcher.minimumPeakCount { return .tooFewDisks }
+            if usableCount(used[i]) < ACOMMatcher.minimumPeakCount { return .tooFewDisks }
             return usableCount(residual.scan[i]) <= search.directMatrixMaximumVectors ? .matrixRemovalLeftTooFew : .noAcceptedMatch
         }
 
@@ -311,15 +334,32 @@ extension PhaseVectorMatcher {
             }
             map.results[i] = r
         }
+        // The residual in the input's positions: the removal keeps the order, so what it left is a subsequence of the peaks.
+        let measuredResidual = correction == nil ? residual : MatrixResidualScan(
+            scan: run.indices.map { measuredPeaks(run[$0], corrected: used[$0], left: residual.scan[$0]) },
+            removedCounts: residual.removedCounts, inPlaneCorrectionsRad: residual.inPlaneCorrectionsRad)
         progress?(1)
         return StructurePhaseMapping(map: map, wasRun: wasRun, noPhaseReasons: reasons, matrixField: regular.field,
                                      regularizedPositionCount: regular.changedPositions.count,
-                                     matrixOrientations: corrected, residual: residual, classification: two,
+                                     matrixOrientations: corrected, residual: measuredResidual,
+                                     matrixDistortion: correction == nil ? nil : distortion, classification: two,
                                      matrixSymmetry: matrixSymmetry, candidateSymmetries: phases.map(\.symmetry),
                                      settings: settings,
-                                     coordinates: coordinates,
+                                     coordinates: coordinates, correction: correction,
                                      matrixReflections: matrixCandidate.reflections,
                                      candidateReflections: phases.map(\.candidate.reflections),
                                      candidateSlabsInvAngstrom: phases.map(\.candidate.excitationSlabInvAngstrom))
+    }
+
+    /// The measured peaks whose corrected positions are in `left`, a subsequence of `corrected` (one entry per measured peak).
+    /// Compared by bits, so a position that is not a number, which no removal takes, is found again.
+    private static func measuredPeaks(_ measured: [SIMD2<Double>], corrected: [SIMD2<Double>], left: [SIMD2<Double>]) -> [SIMD2<Double>] {
+        var out: [SIMD2<Double>] = []
+        out.reserveCapacity(left.count)
+        for (peak, c) in zip(measured, corrected) where out.count < left.count {
+            let next = left[out.count]
+            if c.x.bitPattern == next.x.bitPattern, c.y.bitPattern == next.y.bitPattern { out.append(peak) }
+        }
+        return out
     }
 }

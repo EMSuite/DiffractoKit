@@ -60,6 +60,14 @@ public struct MatrixSpotDistortion: Sendable, Equatable {
         return u * inverse * u.transpose
     }
 
+    /// The map that takes the stretch and the scale error out of a measured vector and leaves the rotation: S⁻¹ of
+    /// `affine`'s polar decomposition on the measured side. nil for a map that has none (a scale of 0).
+    var removingStretchAndScale: simd_double2x2? {
+        let s = principalScales
+        guard s.short > 0, s.long.isFinite else { return nil }
+        return (1 / meanScale) * removingStretch
+    }
+
     /// Singular values of a 2 × 2 matrix and the direction of the first left singular vector (the long axis on the
     /// measured side), closed form.
     static func singularValues(_ m: simd_double2x2) -> (sigma1: Double, sigma2: Double, longAxisRad: Double) {
@@ -164,4 +172,19 @@ extension PhaseVectorMatcher {
                                     residualInvAngstrom: (sum / Double(pairs)).squareRoot(),
                                     residualWithoutStretchInvAngstrom: (sumSimilarity / Double(pairs)).squareRoot())
     }
+}
+
+/// Detector positions with a measured distortion taken out about the pattern centre.
+struct PeakCorrection: Sendable {
+    let matrix: simd_double2x2
+    let origin: SIMD2<Double>
+
+    /// nil for a distortion that cannot be inverted.
+    init?(_ distortion: MatrixSpotDistortion, originX: Float, originY: Float) {
+        guard let matrix = distortion.removingStretchAndScale else { return nil }
+        self.matrix = matrix
+        origin = SIMD2(Double(originX), Double(originY))
+    }
+
+    func corrected(_ peak: SIMD2<Double>) -> SIMD2<Double> { origin + matrix * (peak - origin) }
 }
