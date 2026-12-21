@@ -156,6 +156,45 @@ private func sameResult(_ a: PhaseVectorResult, _ b: PhaseVectorResult) -> Bool 
             isCancelled: { polls.next() > 6 }) == nil, "a run cancelled mid-way returned a map")
     }
 
+    /// A stop said once and then taken back still ends the run (DiffractoKit#285): in the matrix fit, before the worker's
+    /// first position, and between positions of `map`, and between the axes of the zone-axis sweep. Asking the closure once
+    /// more at the end answered "not cancelled", and the unfinished part came back in a result that looked complete.
+    @Test func aStopHeardOnceEndsTheRun() throws {
+        let library = try library()
+        let scan = plantedScan(library)
+        let settings = PhaseVectorSettings()
+        func map(entry: Int?, stopAt poll: Int) -> PhaseMap? {
+            let stop = StopOnce(atPoll: poll)
+            return PhaseVectorMatcher.map(
+                scan: scan, scanWidth: 4, scanHeight: 4, library: library, settings: settings, coordinates: .calibrated,
+                matrixEntryIndex: entry, maximumWorkers: 1, isCancelled: { stop.poll() })
+        }
+        // With the entry given the polls are: after the fit, the worker's first, then one per position.
+        #expect(map(entry: 0, stopAt: 2) == nil, "a worker stopped before its first position returned a map")
+        #expect(map(entry: 0, stopAt: 5) == nil, "a worker stopped between positions returned a map")
+        #expect(library.matrixEntryIndices.count > 3)
+        #expect(map(entry: nil, stopAt: 3) == nil, "a map was made on a matrix fit that was stopped part way")
+
+        let inFit = StopOnce(atPoll: 3)
+        let fit = PhaseVectorMatcher.fitMatrixOrientation(
+            scan: scan, scanWidth: 4, scanHeight: 4, library: library, settings: settings, coordinates: .calibrated,
+            isCancelled: { inFit.poll() })
+        #expect(fit == nil, "the best entry of a part of them was returned")
+
+        var reference = PhaseReferenceSettings()
+        reference.kMaxInvAngstrom = 1.0
+        func sweep(_ isCancelled: (@Sendable () -> Bool)?) throws -> [PhaseVectorMatcher.ZoneAxisFit] {
+            try PhaseVectorMatcher.fitZoneAxis(
+                scan: scan, scanWidth: 4, scanHeight: 4, crystal: .aluminum, referenceSettings: reference,
+                settings: settings, coordinates: .calibrated, isCancelled: isCancelled)
+        }
+        let complete = try sweep(nil)
+        #expect(!complete.isEmpty)
+        let inSweep = StopOnce(atPoll: 6)
+        let stopped = try sweep { inSweep.poll() }
+        #expect(stopped.isEmpty, "a ranking of the first axes was returned as the sweep's")
+    }
+
     /// A malformed scan, an out-of-range matrix entry and an overflowing size are refused, never a trap.
     @Test func aMalformedScanOrEntryIsRefused() throws {
         let library = try library()

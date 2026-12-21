@@ -220,7 +220,7 @@ public enum PhaseVectorMatcher {
     /// `matrixEntryIndex` outside the library, and a library whose candidate set is empty after the orientation
     /// relationships. `maximumWorkers` bounds the threads (nil: the active processor count); each position's result
     /// depends only on its own vectors, so the worker count moves no number. `progress` receives 0...1 from several
-    /// threads; `isCancelled` is polled between positions.
+    /// threads; `isCancelled` is polled between positions, and one true answer ends the run.
     public static func map(scan: [[SIMD2<Double>]], scanWidth: Int, scanHeight: Int,
                             library: PhaseReferenceLibrary,
                             settings: PhaseVectorSettings,
@@ -249,6 +249,8 @@ public enum PhaseVectorMatcher {
         guard scanIsWellFormed(scan, scanWidth: scanWidth, scanHeight: scanHeight) else { return nil }
         guard library.isConsistent else { return nil }
         if let matrixEntryIndex, !library.entries.indices.contains(matrixEntryIndex) { return nil }
+        // A stop heard once, in the matrix fit or by any worker, ends the run for good.
+        let isCancelled = CancellationRecord().remembering(isCancelled)
 
         let fitted = matrixEntryIndex ?? fitMatrixOrientation(
             scan: scan, scanWidth: scanWidth, scanHeight: scanHeight, library: library, settings: settings,
@@ -347,6 +349,16 @@ public enum PhaseVectorMatcher {
         private var stopped = false
         func stop() { lock.lock(); stopped = true; lock.unlock() }
         var hasStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+        /// `isCancelled` with a memory: once it has answered true, to any thread, the answer stays true. nil stays nil.
+        func remembering(_ isCancelled: (@Sendable () -> Bool)?) -> (@Sendable () -> Bool)? {
+            guard let isCancelled else { return nil }
+            return {
+                if self.hasStopped { return true }
+                guard isCancelled() else { return false }
+                self.stop()
+                return true
+            }
+        }
     }
 
     /// The positions done so far, shared by the workers: a lock around a captured counter, as in the apps' original.

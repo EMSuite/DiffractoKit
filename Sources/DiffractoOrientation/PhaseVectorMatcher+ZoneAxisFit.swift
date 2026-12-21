@@ -182,6 +182,9 @@ extension PhaseVectorMatcher {
     /// `.unsupportedElements`), and `.libraryTooLarge(requested:limit:)` when `inPlaneStepDeg` asks for more than
     /// `PhaseReferenceLibrary.maximumInPlaneStepCount` rotations (a step finer than 0.001 degrees), with the count asked
     /// for and the cap.
+    ///
+    /// `isCancelled` is polled before each axis; one true answer ends the sweep with no fits. A ranking of the axes done so
+    /// far would name the best of a part of them.
     public static func fitZoneAxis(scan: [[SIMD2<Double>]], scanWidth: Int, scanHeight: Int,
                                     crystal: CrystalStructure,
                                     referenceSettings: PhaseReferenceSettings,
@@ -268,7 +271,7 @@ extension PhaseVectorMatcher {
         // once all of them are, and each fit carries it.
         var winners: [(axis: SIMD3<Int>, theta: Double, matched: Int, meanDistance: Double, chance: Double)] = []
         for axis in candidateAxes {
-            if isCancelled?() == true { break }
+            if isCancelled?() == true { return [] }
             let base = PhaseReferenceLibrary.projectedVectors(
                 reflections: reflections, crystal: crystal,
                 zoneAxis: axis, settings: reference)
@@ -345,6 +348,7 @@ extension PhaseVectorMatcher {
     ///
     /// `scan` is row-major (`scanWidth` × `scanHeight`); a count that is not
     /// width · height is refused (nil), as is a scan with no peaks.
+    /// `isCancelled` is polled before each entry; one true answer returns nil, not the best entry so far.
     public static func fitMatrixOrientation(scan: [[SIMD2<Double>]], scanWidth: Int, scanHeight: Int,
                                              library: PhaseReferenceLibrary,
                                              settings: PhaseVectorSettings,
@@ -391,7 +395,7 @@ extension PhaseVectorMatcher {
         let scratch = Scratch(capacity: capacity)
         var best: (entryIndex: Int, matched: Int, meanDistance: Double)?
         for entryIndex in matrixEntries {
-            if isCancelled?() == true { return best }
+            if isCancelled?() == true { return nil }
             let entry = library.entries[entryIndex]
             var matched = 0
             var sum = 0.0
