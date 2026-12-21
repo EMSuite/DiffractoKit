@@ -138,7 +138,8 @@ import DiffractoOrientation
                 originX: Learning.origin, originY: Learning.origin, invAngstromPerPixel: Learning.q,
                 minimumPositions: 10, maximumWorkers: workers, isCancelled: isCancelled, progress: progress)
         }
-        let one = try #require(run(workers: 1))
+        let onOne = run(workers: 1)
+        let one = try #require(onOne)
         // The serial reference: every position by itself, against the variants the run learned.
         var variantSettings = settings
         variantSettings.chanceLevel = .infinity
@@ -151,10 +152,11 @@ import DiffractoOrientation
             #expect(one.verdicts[i] == alone, "position \(i)")
         }
         let meeting = SecondPassMeeting()
-        let two = try #require(run(workers: 2, isCancelled: { meeting.poll(); return false },
-                                   progress: { if $0 >= 0.85 { meeting.begin() } }))
+        let onTwo = run(workers: 2, isCancelled: { meeting.poll(); return false }, progress: { if $0 >= 0.85 { meeting.begin() } })
+        let two = try #require(onTwo)
         #expect(meeting.threadCount >= 2, "the second pass polled from \(meeting.threadCount) thread(s)")
-        for other in [two, try #require(run(workers: nil))] {
+        let onAll = run(workers: nil)
+        for other in [two, try #require(onAll)] {
             #expect(other.verdicts == one.verdicts && other.freeSearch == one.freeSearch)
             #expect(other.neighbourSupported == one.neighbourSupported)
             #expect(other.relationAnglesRad.map(\.bitPattern) == one.relationAnglesRad.map(\.bitPattern))
@@ -184,6 +186,46 @@ import DiffractoOrientation
         let last = try #require(stop.lastFraction)
         #expect(abs(last - (0.85 + 0.15 * 4 / Double(scan.count))) < 1e-9, "the last report is \(last): four positions of \(scan.count) and no more")
     }
+
+    /// A closure that says stop once and then no more still cancels: the worker that heard it left positions undone, and a
+    /// partial result never comes back as a complete one. In the second pass, in the free search and in the template match.
+    /// Mutation: nil decided by asking the closure again after the workers are done.
+    @Test func aStopSaidOnceIsNotForgotten() throws {
+        let s = try Learning.setup()
+        let (scan, _) = Self.scan(s)
+        let residual = MatrixResidualScan(scan: scan, removedCounts: [Int](repeating: 8, count: scan.count),
+                                          inPlaneCorrectionsRad: [Double](repeating: 0, count: scan.count))
+        let settings = PhaseOrientationSearchSettings(reachInvAngstrom: Learning.reach)
+        let inSecondPass = SecondPassStop(afterPolls: 4, once: true)
+        let twoPasses = PhaseVectorMatcher.classifyInTwoPasses(
+            residual: residual, matrixOrientations: [simd_double3x3?](repeating: s.matrixOrientation, count: scan.count),
+            phases: [TwoPassPhase(candidate: s.candidate, symmetry: s.precipitateSymmetry)],
+            matrixSymmetry: s.matrixSymmetry, settings: settings,
+            originX: Learning.origin, originY: Learning.origin, invAngstromPerPixel: Learning.q,
+            minimumPositions: 10, maximumWorkers: 1, isCancelled: { inSecondPass.poll() }, progress: { inSecondPass.report($0) })
+        #expect(twoPasses == nil)
+        let inSearch = StopOnce(atPoll: 3)
+        let search = PhaseVectorMatcher.searchOrientations(
+            residual: residual, candidates: [s.candidate], settings: settings,
+            originX: Learning.origin, originY: Learning.origin, invAngstromPerPixel: Learning.q,
+            maximumWorkers: 1, isCancelled: { inSearch.poll() })
+        #expect(search == nil)
+        let inMatch = StopOnce(atPoll: 3)
+        let match = s.candidate.matcher.matchAll(
+            peaks: scan.map { $0.map { ACOMPeak(x: Float($0.x), y: Float($0.y), intensity: 1) } }, width: scan.count, height: 1,
+            originX: Learning.origin, originY: Learning.origin, invAngstromPerPixel: Learning.q,
+            maxWorkers: 1, isCancelled: { inMatch.poll() })
+        #expect(match == nil)
+    }
+}
+
+/// Says stop once, at the poll of the given number, and never again.
+private final class StopOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private let at: Int
+    private var polls = 0
+    init(atPoll at: Int) { self.at = at }
+    func poll() -> Bool { lock.lock(); defer { lock.unlock() }; polls += 1; return polls == at }
 }
 
 /// Holds the first thread that polls for cancellation in the second pass until a second one does, so a pass on one thread
@@ -212,13 +254,14 @@ private final class SecondPassStop: @unchecked Sendable {
     private let allowed: Int
     private var polls = 0
     private var last: Double?
-    init(afterPolls allowed: Int) { self.allowed = allowed }
+    private let once: Bool
+    init(afterPolls allowed: Int, once: Bool = false) { self.allowed = allowed; self.once = once }
     func report(_ fraction: Double) { lock.lock(); last = fraction; lock.unlock() }
     func poll() -> Bool {
         lock.lock(); defer { lock.unlock() }
         guard let last, last >= 0.85 else { return false }
         polls += 1
-        return polls > allowed
+        return once ? polls == allowed + 1 : polls > allowed
     }
     var lastFraction: Double? { lock.lock(); defer { lock.unlock() }; return last }
 }

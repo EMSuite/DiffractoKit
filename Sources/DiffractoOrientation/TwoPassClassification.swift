@@ -348,6 +348,7 @@ private struct SecondPass: Sendable {
         var verdicts = [PhaseOrientationVerdict](repeating: PhaseOrientationVerdict(), count: total)
         var single = [PhaseOrientationVerdict?](repeating: nil, count: total)
         guard total > 0 else { return (verdicts, single) }
+        let cancellation = PhaseVectorMatcher.CancellationRecord()
         verdicts.withUnsafeMutableBufferPointer { verdictBuffer in
             single.withUnsafeMutableBufferPointer { singleBuffer in
                 let slots = Slots(verdicts: verdictBuffer.baseAddress!, single: singleBuffer.baseAddress!)
@@ -357,7 +358,7 @@ private struct SecondPass: Sendable {
                 DispatchQueue.concurrentPerform(iterations: workers) { worker in
                     var pending = 0
                     for position in Swift.stride(from: worker, to: total, by: workers) {
-                        if isCancelled?() == true { break }
+                        if isCancelled?() == true { cancellation.stop(); break }
                         let out = classify(position)
                         slots.verdicts[position] = out.verdict
                         slots.single[position] = out.single
@@ -368,7 +369,7 @@ private struct SecondPass: Sendable {
                 }
             }
         }
-        guard isCancelled?() != true else { return nil }
+        guard !cancellation.hasStopped, isCancelled?() != true else { return nil }
         return (verdicts, single)
     }
 

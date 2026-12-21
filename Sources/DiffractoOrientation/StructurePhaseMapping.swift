@@ -92,8 +92,10 @@ public enum NoPhaseReason: UInt8, Sendable, CaseIterable {
     /// The matrix took the position's disks and left none, or one: too few to search. The verdict is the matrix by exclusion
     /// (`.matrix`), except where the disks as a whole fit badly.
     case matrixRemovalLeftTooFew = 1
-    /// Two disks or more were left and no candidate was accepted on them: the best score is past the cut-off, the matched disks
-    /// are the matrix's as well (the verdict is then `.matrix`), or the disks are the matrix's pattern displaced as a whole.
+    /// Two disks or more were left and no candidate was accepted on them: the best score is past the cut-off; for a phase that
+    /// taught no relationship, fewer disks matched than the free search's chance guard asks for; the matched disks are the
+    /// matrix's as well (the verdict is then `.matrix`); the disks are the matrix's pattern displaced as a whole; or the
+    /// position has no matrix orientation, without which no variant can be placed.
     case noAcceptedMatch = 2
 
     public var displayName: String {
@@ -213,8 +215,9 @@ extension PhaseVectorMatcher {
     ///     runs every position. The others are treated as if they lay outside the scan: they cost no matching, and
     ///     ``StructurePhaseMapping/wasRun`` says which they are. The template match of a position reads that
     ///     position alone, so it does not depend on the choice. What reads other positions does: the grain rule and the
-    ///     neighbouring grains of the removal (within `neighbourhoodRadius`), the neighbour rule, and the relationships, which
-    ///     are learned from the chosen positions only (a choice with fewer than `minimumPositions` strong positions of a
+    ///     neighbouring grains of the removal (within `neighbourhoodRadius`), the neighbour rule, the distortion fit when it is
+    ///     on (it pools the matrix disks of the chosen positions and needs 50 of them, else the run is the one without it),
+    ///     and the relationships, which are learned from the chosen positions only (a choice with fewer than `minimumPositions` strong positions of a
     ///     phase teaches none, and that phase keeps its free-search verdicts). A choice that is a rectangle gives the
     ///     numbers of the scan cut to that rectangle.
     ///   - progress: 0 to 1; the matrix step reports up to 0.6, the regularization and the removal at 0.7 and 0.75, and the two
