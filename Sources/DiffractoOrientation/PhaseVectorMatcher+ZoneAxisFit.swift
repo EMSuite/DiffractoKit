@@ -162,10 +162,11 @@ extension PhaseVectorMatcher {
         ///
         /// LIMIT: vectors pointing nowhere can put one axis ahead by a few
         /// matches (up to 38 on 64 random patterns); `isAboveChance` refuses
-        /// those, so both rules must pass. And a sweep whose in-plane step is
-        /// coarser than the pattern allows can rank a wrong axis first and
-        /// clear the bar: at 5° steps a [001] turned 2.2° off the grid at
-        /// 1.2 Å⁻¹ was won by ⟨122⟩ with 28–36.
+        /// those, so both rules must pass. And a sweep at a step the caller
+        /// gave, coarser than the pattern allows, can rank a wrong axis first
+        /// and clear the bar: at 5° a [001] turned 2.5° off the grid at
+        /// 1.2 Å⁻¹ is won by ⟨122⟩ with 33. The step `fitZoneAxis` takes when
+        /// none is given does not do this (DiffractoKit#286).
         public var reliability: Double? {
             guard let rivalFraction else { return nil }
             let own = explainedFraction
@@ -273,6 +274,15 @@ extension PhaseVectorMatcher {
     /// `PhaseReferenceLibrary.maximumInPlaneStepCount` rotations (a step finer than 0.001 degrees), with the count asked
     /// for and the cap.
     ///
+    /// THE IN-PLANE STEP (DiffractoKit#286). Without `inPlaneStepDeg` the step is the matrix tolerance over the longest vector
+    /// that can match (`tolerance / reach`, an angle; `inPlaneStep(tolerance:reach:)`), so a pattern between two steps is at
+    /// most half the tolerance from the nearer one at its outermost reflection, and the other half is left for the error of
+    /// the measured positions. The default used to be 5°: 2.5° off the grid moves a reflection at 0.49 Å⁻¹ by more than the
+    /// 0.02 Å⁻¹ pair radius, so the true axis matched next to nothing and a wrong one, which happened to lie on a step, won
+    /// and read as informative. Refining the best angles of each axis at 5° does not cure it: the right angle is not among
+    /// them. The cost is linear in the count of rotations per axis: 72 at 5°; at a tolerance of 0.02 Å⁻¹ 236 at a reach of
+    /// 0.75, 283 at 0.9, 377 at 1.2 and 503 at 1.6. A step that is given is taken as it is, 5 included.
+    ///
     /// Every fit carries its symmetry family and the best fraction of the other families (`ZoneAxisFit.reliability`). The
     /// families are the orbits of the axes under the structure's Laue group; for a structure whose operations were given
     /// (`SymmetrySource.operationsGiven`, not checked against its sites) the symmetry found from the sites counts too, or a
@@ -290,7 +300,7 @@ extension PhaseVectorMatcher {
                                     invAngstromPerPixel: Double,
                                     candidateAxes: [SIMD3<Int>]
                                         = PhaseReferenceLibrary.lowIndexZoneAxes,
-                                    inPlaneStepDeg: Double = 5,
+                                    inPlaneStepDeg: Double? = nil,
                                     sampleLimit: Int = 400,
                                     isCancelled: (@Sendable () -> Bool)? = nil)
         throws(PhaseReferenceLibrary.Failure) -> [ZoneAxisFit] {
@@ -311,7 +321,7 @@ extension PhaseVectorMatcher {
                                     coordinates: PeakCoordinates,
                                     candidateAxes: [SIMD3<Int>]
                                         = PhaseReferenceLibrary.lowIndexZoneAxes,
-                                    inPlaneStepDeg: Double = 5,
+                                    inPlaneStepDeg: Double? = nil,
                                     sampleLimit: Int = 400,
                                     isCancelled: (@Sendable () -> Bool)? = nil)
         throws(PhaseReferenceLibrary.Failure) -> [ZoneAxisFit] {
@@ -350,7 +360,9 @@ extension PhaseVectorMatcher {
         }
 
         var reference = referenceSettings
-        reference.inPlaneStepDeg = inPlaneStepDeg
+        reference.inPlaneStepDeg = inPlaneStepDeg ?? inPlaneStep(
+            tolerance: settings.matrixToleranceInvAngstrom,
+            reach: min(reach.max() ?? 0, reference.kMaxInvAngstrom + settings.matrixToleranceInvAngstrom))
         // A step finer than 360 / maximumInPlaneStepCount degrees is refused, with the count asked for (saturated at
         // Int.max) and the cap, not held at the cap: a sweep at a different step than the one asked for would be a
         // different answer.
@@ -419,6 +431,16 @@ extension PhaseVectorMatcher {
         }
         out.sort(by: ZoneAxisFit.ranksBefore)
         return withRivals(out, rotations: axisRotations(of: crystal))
+    }
+
+    /// The in-plane step, degrees, at which a pattern turned to anywhere between two steps lies within half of `tolerance` of
+    /// the nearer one at `reach`: `tolerance / reach`, rounded down to a whole number of steps per turn. Never coarser than 5°,
+    /// and never finer than 0.1° (3600 rotations per axis), which bounds the time at a tolerance far below any pixel. 5° when
+    /// the tolerance or the reach is not a positive finite number: nothing can match then.
+    static func inPlaneStep(tolerance: Double, reach: Double) -> Double {
+        guard tolerance.isFinite, tolerance > 0, reach.isFinite, reach > 0 else { return 5 }
+        let step = min(5, max(0.1, tolerance / reach * 180 / .pi))
+        return 360 / (360 / step).rounded(.up)
     }
 
     /// The matrices that carry a direction [uvw] of `crystal` into its equivalents.

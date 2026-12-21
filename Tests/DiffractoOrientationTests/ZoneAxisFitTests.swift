@@ -308,13 +308,13 @@ import DiffractoOrientation
 
     private func family(_ axis: SIMD3<Int>) -> [Int] { [abs(axis.x), abs(axis.y), abs(axis.z)].sorted() }
 
-    /// The aluminium sweep over the 49 axes at 2° steps, on calibrated vectors.
-    private func sweepAl(_ scan: [[SIMD2<Double>]], reach: Double) throws -> [PhaseVectorMatcher.ZoneAxisFit] {
+    /// The aluminium sweep over the 49 axes on calibrated vectors, at 2° steps unless told otherwise (nil: the kit's own step).
+    private func sweepAl(_ scan: [[SIMD2<Double>]], reach: Double, stepDeg: Double? = 2) throws -> [PhaseVectorMatcher.ZoneAxisFit] {
         var reference = PhaseReferenceSettings()
         reference.kMaxInvAngstrom = reach
         return try PhaseVectorMatcher.fitZoneAxis(
             scan: scan, scanWidth: scan.count, scanHeight: 1, crystal: .aluminum, referenceSettings: reference,
-            settings: PhaseVectorSettings(), coordinates: .calibrated, inPlaneStepDeg: 2)
+            settings: PhaseVectorSettings(), coordinates: .calibrated, inPlaneStepDeg: stepDeg)
     }
 
     /// Aluminium's own reflections down `axis`, turned in the plane.
@@ -396,6 +396,51 @@ import DiffractoOrientation
             #expect(abs(got - reliability) < 0.1, "\(axis): \(got)")
             #expect(winner.isAboveSweep == (reliability > 0), "\(axis): \(got)")
             if reliability > 0 { #expect(family(winner.zoneAxis) == family(axis), "\(axis) was won by \(winner.zoneAxis)") }
+        }
+    }
+
+    /// The step taken when none is given finds a pattern that lies half way between two steps of the old 5° default
+    /// (DiffractoKit#286). There [001] at 1.2 Å⁻¹ explained 2 of 10 and a ⟨122⟩ won with 33, and [111] at 0.9 Å⁻¹ matched
+    /// nothing and a ⟨122⟩ won with 100, both informative. Mutation: the default back at 5°.
+    @Test func aPatternBetweenTwoStepsIsFoundAtTheDefaultStep() throws {
+        let cases: [(axis: SIMD3<Int>, reach: Double, reliability: Double)] = [
+            (SIMD3(0, 0, 1), 1.2, 70), (SIMD3(1, 1, 1), 0.9, 200.0 / 3),
+        ]
+        for (axis, reach, expected) in cases {
+            let spots = planted(axis, reach: reach, turnedDeg: 37.5)
+            let fits = try sweepAl([spots], reach: reach, stepDeg: nil)
+            let winner = try #require(fits.first)
+            #expect(family(winner.zoneAxis) == family(axis), "\(axis) was won by \(winner.zoneAxis)")
+            #expect(winner.explainedFraction == 1, "\(axis)")
+            let reliability = try #require(winner.reliability)
+            #expect(abs(reliability - expected) < 0.1, "\(axis): \(reliability)")
+        }
+    }
+
+    /// A step the caller gives is taken as it is, with the limit that goes with it: at 5° the same [001] is lost to a ⟨122⟩.
+    @Test func aGivenStepIsTakenAsItIs() throws {
+        let spots = planted(SIMD3(0, 0, 1), reach: 1.2, turnedDeg: 37.5)
+        let coarse = try sweepAl([spots], reach: 1.2, stepDeg: 5)
+        let winner = try #require(coarse.first)
+        #expect(family(winner.zoneAxis) == [1, 2, 2])
+        for fit in coarse {
+            let steps = fit.inPlaneRotationRad * 180 / .pi / 5
+            #expect(abs(steps - steps.rounded()) < 1e-9, "\(fit.zoneAxis) is not on a 5 degree step")
+        }
+    }
+
+    /// A tolerance nothing can match within does not ask for endless steps, nor is it refused.
+    @Test func theDefaultStepIsBoundedForATinyTolerance() throws {
+        for tolerance in [0, 1e-300, Double.nan] {
+            var settings = PhaseVectorSettings()
+            settings.matrixToleranceInvAngstrom = tolerance
+            var reference = PhaseReferenceSettings()
+            reference.kMaxInvAngstrom = 0.69
+            let fits = try PhaseVectorMatcher.fitZoneAxis(
+                scan: [[SIMD2(0.3, 0.1), SIMD2(-0.2, 0.35)]], scanWidth: 1, scanHeight: 1, crystal: .aluminum,
+                referenceSettings: reference, settings: settings, coordinates: .calibrated,
+                candidateAxes: [SIMD3(0, 0, 1)])
+            #expect(fits.isEmpty, "a tolerance of \(tolerance) matched something")
         }
     }
 

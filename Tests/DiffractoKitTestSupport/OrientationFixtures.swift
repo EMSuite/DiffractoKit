@@ -103,7 +103,7 @@ package extension PhaseVectorMatcher {
                             referenceSettings: PhaseReferenceSettings, settings: PhaseVectorSettings,
                             originX: Float, originY: Float, invAngstromPerPixel: Double,
                             candidateAxes: [SIMD3<Int>] = PhaseReferenceLibrary.lowIndexZoneAxes,
-                            inPlaneStepDeg: Double = 5, sampleLimit: Int = 400) -> [ZoneAxisFit] {
+                            inPlaneStepDeg: Double? = nil, sampleLimit: Int = 400) -> [ZoneAxisFit] {
         try! fitZoneAxis(scan: scan.peaks, scanWidth: scan.scanWidth, scanHeight: scan.scanHeight, crystal: crystal,
                          referenceSettings: referenceSettings, settings: settings, originX: originX, originY: originY,
                          invAngstromPerPixel: invAngstromPerPixel, candidateAxes: candidateAxes,
