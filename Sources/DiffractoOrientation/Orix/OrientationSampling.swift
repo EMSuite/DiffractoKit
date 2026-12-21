@@ -84,9 +84,16 @@ public nonisolated enum OrientationSampling {
         let estimated = try estimatedFundamentalCount(resolution: resolution, pointGroup: pointGroup)
         guard estimated <= maximumRotations else { throw Error.tooManyRotations(estimated: estimated, resolution: resolution) }
         let region = try OrientationRegion.fromSymmetry(pointGroup)
-        let inside = grid(semiEdgeSteps: n, keep: { region.contains($0) }, isCancelled: isCancelled)
+        // Raised by a band that heard the stop: the walk is then incomplete whatever `isCancelled` says when asked again.
+        let stopped = CancellationFlag()
+        let inside = grid(semiEdgeSteps: n, keep: { region.contains($0) }, isCancelled: {
+            if stopped.isRaised { return true }
+            guard isCancelled() else { return false }
+            stopped.raise()
+            return true
+        })
         // A walk stopped part way holds only the slabs walked before: thrown away, never taken for the sample.
-        if isCancelled() { throw CancellationError() }
+        if stopped.isRaised || isCancelled() { throw CancellationError() }
         return Rotation.unique(inside.map { Rotation(unit: $0) }).rotations
     }
 
@@ -173,7 +180,8 @@ public nonisolated enum OrientationSampling {
         }
     }
 
-    /// A task's cancellation as the bands read it from their own threads: raised once by the task's cancellation handler.
+    /// A cancellation as the bands read it from their own threads: raised once, by the task's cancellation handler or by the
+    /// band that heard the caller's stop.
     private nonisolated final class CancellationFlag: Sendable {
         private let raised = Atomic<Bool>(false)
 
