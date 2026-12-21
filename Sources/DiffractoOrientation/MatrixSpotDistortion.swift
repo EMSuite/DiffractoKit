@@ -9,7 +9,9 @@
 //  Method: ordinary least squares of measured = A · predicted over the paired spots (the normal equations of a linear map
 //  in the plane), with the pairs made twice: first against the predicted spots after the per-position in-plane fit
 //  (`fittingInPlane`), then against the same spots carried by the first A, so that spots the stretch had moved out of reach
-//  are paired too. The stretch is read from A's singular value decomposition (Golub and Van Loan, Matrix Computations,
+//  are paired too. A pair is mutual: the vector's nearest spot is that spot, and the spot's nearest vector is that vector, so a
+//  precipitate disk beside a matrix disk is not paired as well (#282: counted too, they drew the fitted scale 0.55 % inwards
+//  on the planted Al + beta'' scan). The stretch is read from A's singular value decomposition (Golub and Van Loan, Matrix Computations,
 //  4th ed., section 2.4). No upstream function: py4DSTEM fits an ellipse to a ring (`fit_ellipse_1D`,
 //  `fit_ellipse_amorphous_ring`), which a single-crystal pattern does not have.
 
@@ -60,6 +62,14 @@ public struct MatrixSpotDistortion: Sendable, Equatable {
         return u * inverse * u.transpose
     }
 
+    /// The map that takes the stretch and the scale error out of a measured vector and leaves the rotation: S⁻¹ of
+    /// `affine`'s polar decomposition on the measured side. nil for a map that has none (a scale of 0).
+    var removingStretchAndScale: simd_double2x2? {
+        let s = principalScales
+        guard s.short > 0, s.long.isFinite else { return nil }
+        return (1 / meanScale) * removingStretch
+    }
+
     /// Singular values of a 2 × 2 matrix and the direction of the first left singular vector (the long axis on the
     /// measured side), closed form.
     static func singularValues(_ m: simd_double2x2) -> (sigma1: Double, sigma2: Double, longAxisRad: Double) {
@@ -80,8 +90,10 @@ extension PhaseVectorMatcher {
     /// The detector's distortion from the matrix's spots, over a scan.
     ///
     /// At every position with a matrix orientation the matrix's predicted spots are laid on the measured vectors by the
-    /// in-plane fit of the matrix removal, and every usable measured vector is paired with the nearest predicted spot
-    /// within `pairRadiusInvAngstrom`. One linear map is fitted to all pairs, the pairs are made again against the
+    /// in-plane fit of the matrix removal, and every predicted spot is paired with its nearest usable measured vector when that
+    /// vector has no nearer spot and lies within `pairRadiusInvAngstrom`: at most one vector per spot, so a precipitate's disk
+    /// beside a matrix disk does not enter. LIMIT: it does enter where the matrix disk itself is missing, or where the
+    /// distortion moved the matrix disk farther from its predicted place than the precipitate's lies. One linear map is fitted to all pairs, the pairs are made again against the
     /// predicted spots carried by that map, and it is fitted once more.
     ///
     /// - Parameters:
@@ -115,20 +127,37 @@ extension PhaseVectorMatcher {
             let fitted = fittingInPlane(spots: spots, vectors: vectors, toleranceInvAngstrom: pairRadiusInvAngstrom / 3)
             positions.append((vectors, fitted.spots))
         }
-        // Normal equations of measured = A · predicted over the pairs, the predicted spots carried by `carry` for the pairing.
-        func fit(carry: simd_double2x2) -> simd_double2x2? {
-            var us = simd_double2x2(0), ss = simd_double2x2(0)
-            var pairs = 0
+        // The mutual nearest pairs of measured vectors and predicted spots, the spots carried by `carry` for the pairing.
+        func mutualPairs(carry: simd_double2x2) -> [(u: SIMD2<Double>, s: SIMD2<Double>, distance: Double)] {
+            var out: [(u: SIMD2<Double>, s: SIMD2<Double>, distance: Double)] = []
             for position in positions {
-                for u in position.vectors {
-                    var best: SIMD2<Double>?, bestDistance = Double.infinity
-                    for s in position.spots { let d = simd_length(u - carry * s); if d < bestDistance { bestDistance = d; best = s } }
-                    guard let s = best, bestDistance <= pairRadiusInvAngstrom else { continue }
-                    us = us + simd_double2x2(columns: (u * s.x, u * s.y))      // u sᵀ
-                    ss = ss + simd_double2x2(columns: (s * s.x, s * s.y))      // s sᵀ
-                    pairs += 1
+                let carried = position.spots.map { carry * $0 }
+                var nearestVector = [Int](repeating: -1, count: carried.count)
+                var vectorDistance = [Double](repeating: .infinity, count: carried.count)
+                var nearestSpot = [Int](repeating: -1, count: position.vectors.count)
+                for (i, u) in position.vectors.enumerated() {
+                    var best = Double.infinity
+                    for (k, c) in carried.enumerated() {
+                        let d = simd_length(u - c)
+                        if d < best { best = d; nearestSpot[i] = k }
+                        if d < vectorDistance[k] { vectorDistance[k] = d; nearestVector[k] = i }
+                    }
+                }
+                for (i, k) in nearestSpot.enumerated() where k >= 0 && nearestVector[k] == i && vectorDistance[k] <= pairRadiusInvAngstrom {
+                    out.append((u: position.vectors[i], s: position.spots[k], distance: vectorDistance[k]))
                 }
             }
+            return out
+        }
+        // Normal equations of measured = A · predicted over the pairs.
+        func fit(carry: simd_double2x2) -> simd_double2x2? {
+            var us = simd_double2x2(0), ss = simd_double2x2(0)
+            let paired = mutualPairs(carry: carry)
+            for pair in paired {
+                us = us + simd_double2x2(columns: (pair.u * pair.s.x, pair.u * pair.s.y))      // u sᵀ
+                ss = ss + simd_double2x2(columns: (pair.s * pair.s.x, pair.s * pair.s.y))      // s sᵀ
+            }
+            let pairs = paired.count
             guard pairs >= max(2, minimumPairs) else { return nil }
             // Two directions: s sᵀ summed must be well conditioned (the smaller eigenvalue at least 1 % of the larger).
             let eigen = MatrixSpotDistortion.singularValues(ss)
@@ -138,21 +167,15 @@ extension PhaseVectorMatcher {
         guard let first = fit(carry: matrix_identity_double2x2), let affine = fit(carry: first) else { return nil }
         // Residuals over the final pairs: with the affine, and with the best rotation and scale alone (a similarity:
         // measured ≈ k R predicted, least squares in closed form).
-        var sum = 0.0, sumSimilarity = 0.0, pairs = 0
+        var sum = 0.0, sumSimilarity = 0.0
         var dot = 0.0, cross = 0.0, norm = 0.0
-        var paired: [(u: SIMD2<Double>, s: SIMD2<Double>)] = []
-        for position in positions {
-            for u in position.vectors {
-                var best: SIMD2<Double>?, bestDistance = Double.infinity
-                for s in position.spots { let d = simd_length(u - affine * s); if d < bestDistance { bestDistance = d; best = s } }
-                guard let s = best, bestDistance <= pairRadiusInvAngstrom else { continue }
-                paired.append((u, s))
-                sum += bestDistance * bestDistance
-                dot += s.x * u.x + s.y * u.y
-                cross += s.x * u.y - s.y * u.x
-                norm += simd_length_squared(s)
-                pairs += 1
-            }
+        let paired = mutualPairs(carry: affine)
+        let pairs = paired.count
+        for pair in paired {
+            sum += pair.distance * pair.distance
+            dot += pair.s.x * pair.u.x + pair.s.y * pair.u.y
+            cross += pair.s.x * pair.u.y - pair.s.y * pair.u.x
+            norm += simd_length_squared(pair.s)
         }
         guard pairs >= max(2, minimumPairs), norm > 0 else { return nil }
         let a = dot / norm, b = cross / norm                       // k cos, k sin
@@ -164,4 +187,19 @@ extension PhaseVectorMatcher {
                                     residualInvAngstrom: (sum / Double(pairs)).squareRoot(),
                                     residualWithoutStretchInvAngstrom: (sumSimilarity / Double(pairs)).squareRoot())
     }
+}
+
+/// Detector positions with a measured distortion taken out about the pattern centre.
+struct PeakCorrection: Sendable {
+    let matrix: simd_double2x2
+    let origin: SIMD2<Double>
+
+    /// nil for a distortion that cannot be inverted.
+    init?(_ distortion: MatrixSpotDistortion, originX: Float, originY: Float) {
+        guard let matrix = distortion.removingStretchAndScale else { return nil }
+        self.matrix = matrix
+        origin = SIMD2(Double(originX), Double(originY))
+    }
+
+    func corrected(_ peak: SIMD2<Double>) -> SIMD2<Double> { origin + matrix * (peak - origin) }
 }

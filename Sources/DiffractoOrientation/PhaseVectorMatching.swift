@@ -340,6 +340,15 @@ public enum PhaseVectorMatcher {
         init(_ v: UnsafeMutablePointer<PhaseVectorResult>) { value = v }
     }
 
+    /// Set by a worker that stopped because the run was cancelled: the run is then incomplete whatever the caller's closure says
+    /// when it is asked again.
+    final class CancellationRecord: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stopped = false
+        func stop() { lock.lock(); stopped = true; lock.unlock() }
+        var hasStopped: Bool { lock.lock(); defer { lock.unlock() }; return stopped }
+    }
+
     /// The positions done so far, shared by the workers: a lock around a captured counter, as in the apps' original.
     final class ProgressCounter: @unchecked Sendable {
         private let lock = NSLock()

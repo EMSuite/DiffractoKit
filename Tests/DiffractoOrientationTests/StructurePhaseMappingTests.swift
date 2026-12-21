@@ -158,6 +158,155 @@ import DiffractoOrientation
         #expect(throws: ACOMError.self) { _ = try run(width: Self.side, candidates: [unknown]) }
     }
 
+    /// The Al + beta'' run every test of the choice and of the reasons makes.
+    static func map(_ scan: [[SIMD2<Double>]], width: Int, height: Int, positions: [Bool]? = nil,
+                    neighbourSupport: Bool = false, workers: Int? = nil, fitsDistortion: Bool = false) throws -> StructurePhaseMapping? {
+        var settings = StructurePhaseMappingSettings(reachInvAngstrom: reach)
+        settings.minimumPositions = 10
+        settings.usesNeighbourSupport = neighbourSupport
+        settings.usesFittedMatrixDistortion = fitsDistortion
+        return try PhaseVectorMatcher.mapFromStructures(
+            scan: scan, scanWidth: width, scanHeight: height,
+            matrix: StructurePhase(name: "Al", crystal: CrystalPresets.aluminum),
+            candidates: [StructurePhase(name: "beta''", crystal: CrystalPresets.betaDoublePrime)],
+            settings: settings, originX: origin, originY: origin, invAngstromPerPixel: q,
+            positions: positions, maximumWorkers: workers)
+    }
+
+    /// A choice of positions (DiffractoKit#281). A rectangle of 11 x 9 positions, 20 rich ones in it: inside, every number is
+    /// that of the scan cut to the rectangle, run on its own (matrix orientation, residual, relationships, both verdicts);
+    /// outside, a position is marked as not run, holds the default result, no orientation and no reason, and claims no disk.
+    /// The worker count moves nothing with the neighbour rule on (DiffractoKit#224). A choice of another length is refused,
+    /// and an empty one runs nothing.
+    /// Mutations: the choice not handed to the matrix match (an orientation outside); the unchosen positions counted in the
+    /// grain rule's window; `wasRun` not read by the claims (the matrix claims every disk outside).
+    @Test func chosenPositionsRunAsTheScanCutToThem() throws {
+        let p = try Self.planted()
+        let width = 11, height = 9
+        let inside = (0..<p.scan.count).map { $0 % Self.side < width && $0 / Self.side < height }
+        let chosen = try #require(try Self.map(p.scan, width: Self.side, height: Self.side, positions: inside, neighbourSupport: true, workers: 3))
+        let places = p.scan.indices.filter { inside[$0] }
+        let cut = try #require(try Self.map(places.map { p.scan[$0] }, width: width, height: height, neighbourSupport: true, workers: 1))
+        #expect(chosen.wasRun == inside)
+        #expect(cut.wasRun.allSatisfy { $0 } && cut.wasRun.count == width * height)
+        #expect(!cut.classification.relationships[0].isEmpty)
+        #expect(chosen.classification.relationships[0].map(\.relation) == cut.classification.relationships[0].map(\.relation))
+        for (k, i) in places.enumerated() {
+            #expect(chosen.matrixOrientations[i] == cut.matrixOrientations[k], "position \(i)")
+            #expect(chosen.residual.scan[i] == cut.residual.scan[k] && chosen.residual.removedCounts[i] == cut.residual.removedCounts[k])
+            #expect(chosen.classification.verdicts[i] == cut.classification.verdicts[k], "position \(i)")
+            #expect(chosen.classification.freeSearch[i] == cut.classification.freeSearch[k], "position \(i)")
+            #expect(chosen.map.results[i].verdict == cut.map.results[k].verdict && chosen.map.results[i].phaseIndex == cut.map.results[k].phaseIndex)
+            #expect(chosen.noPhaseReasons[i] == cut.noPhaseReasons[k])
+            #expect(chosen.map.results[i].verdict == (p.kind[i] == "matrix" ? .matrix : .indexed), "\(p.kind[i]) \(i)")
+        }
+        for i in p.scan.indices where !inside[i] {
+            #expect(chosen.map.results[i].verdict == .noData && chosen.map.results[i].phaseIndex == -1 && chosen.map.results[i].removedCount == 0)
+            #expect(chosen.matrixOrientations[i] == nil && chosen.residual.scan[i].isEmpty && chosen.noPhaseReasons[i] == nil)
+            #expect(chosen.claims(at: i, peaks: p.scan[i]) == [PhaseDiskClaim](repeating: .notMatched, count: p.scan[i].count))
+        }
+        #expect(try Self.map(p.scan, width: Self.side, height: Self.side, positions: Array(inside.dropLast())) == nil)
+        let none = try #require(try Self.map(p.scan, width: Self.side, height: Self.side, positions: inside.map { _ in false }))
+        #expect(!none.wasRun.contains(true) && none.map.count(of: .noData) == p.scan.count && none.noPhaseReasons.allSatisfy { $0 == nil })
+    }
+
+    /// Why a position has no phase (DiffractoKit#281), each reason planted into the scan at plain matrix positions: no disk but
+    /// the direct beam, and one disk (too few); the matrix alone (the removal leaves none: the matrix by exclusion); twenty
+    /// disks crowded within 0.03 1/Å at 0.25 1/Å, inside aluminium's first reflection (0.43 1/Å) and too many for one or two
+    /// spots of beta'' (no match: the score is their summed distance over the spots hit). A phase has no reason.
+    /// Mutation: the reason read from the residual before the disks are counted (one disk reads as taken by the matrix).
+    @Test func aPositionWithoutAPhaseSaysWhy() throws {
+        let p = try Self.planted()
+        var scan = p.scan
+        let plain = p.kind.indices.filter { p.kind[$0] == "matrix" }
+        let beam = SIMD2(Double(Self.origin), Double(Self.origin))
+        let empty = plain[3], single = plain[30], crowded = plain[60]
+        scan[empty] = [beam]
+        scan[single] = Array(p.scan[single].prefix(2))
+        scan[crowded] = [beam] + (0..<20).map { k -> SIMD2<Double> in
+            // A sunflower disc of radius 0.03 1/Å.
+            let radius: Double = 0.03 * ((Double(k) + 0.5) / 20).squareRoot()
+            let angle: Double = Double(k) * 2.399963
+            let x: Double = 0.25 * cos(0.6) + radius * cos(angle)
+            let y: Double = 0.25 * sin(0.6) + radius * sin(angle)
+            return SIMD2(beam.x + x / Self.q, beam.y + y / Self.q)
+        }
+        let run = try #require(try Self.map(scan, width: Self.side, height: Self.side))
+        #expect(run.noPhaseReasons.count == scan.count)
+        #expect(run.noPhaseReasons[empty] == .tooFewDisks && run.map.results[empty].verdict == .noData)
+        #expect(run.noPhaseReasons[single] == .tooFewDisks && run.map.results[single].verdict == .notIndexed)
+        #expect(run.noPhaseReasons[crowded] == .noAcceptedMatch && run.map.results[crowded].verdict == .notIndexed,
+                "\(run.map.results[crowded])")
+        for (i, kind) in p.kind.enumerated() where ![empty, single, crowded].contains(i) {
+            if kind == "matrix" {
+                #expect(run.noPhaseReasons[i] == .matrixRemovalLeftTooFew && run.map.results[i].verdict == .matrix, "matrix \(i)")
+            } else {
+                #expect(run.noPhaseReasons[i] == nil && run.map.results[i].verdict == .indexed, "\(kind) \(i)")
+            }
+        }
+        #expect(Set(NoPhaseReason.allCases.map(\.displayName)).count == NoPhaseReason.allCases.count)
+    }
+
+    /// What a run made of the planted scan.
+    struct Tally: CustomStringConvertible {
+        var phaseFound = 0, phasePlanted = 0, falsePhase = 0, matrixPlanted = 0, notIndexed = 0, matrixDisksLeft = 0
+        var relationshipOffDeg = Double.nan
+        var description: String {
+            "beta'' found \(phaseFound)/\(phasePlanted), matrix called beta'' \(falsePhase)/\(matrixPlanted), not indexed \(notIndexed), "
+                + "matrix disks left at matrix positions \(matrixDisksLeft), relationship \(String(format: "%.2f", relationshipOffDeg)) deg off"
+        }
+
+        init(_ run: StructurePhaseMapping, _ p: Planted) {
+            for (i, kind) in p.kind.enumerated() {
+                let r = run.map.results[i]
+                if r.verdict == .notIndexed || r.verdict == .noData { notIndexed += 1 }
+                if kind == "matrix" {
+                    matrixPlanted += 1
+                    if r.verdict == .indexed { falsePhase += 1 }
+                    matrixDisksLeft += run.residual.scan[i].count - 1     // the direct beam always stays
+                } else {
+                    phasePlanted += 1
+                    if r.verdict == .indexed, r.phaseIndex == 1 { phaseFound += 1 }
+                }
+            }
+            if let learned = run.classification.relationships[0].max(by: { $0.positionCount < $1.positionCount }) {
+                relationshipOffDeg = PhaseVectorMatcher.relationDistance(learned.relation, p.relation, matrixSymmetry: p.matrixSymmetry,
+                                                                         precipitateSymmetry: p.precipitateSymmetry) * 180 / .pi
+            }
+        }
+    }
+
+    /// The matrix removal with the fitted distortion (DiffractoKit#282), off and on, on the planted scan with every disk
+    /// carried by a stretch along 166.3 degrees and a scale error. The longest matrix disk in reach is {220} at 0.70 1/Å, so a
+    /// stretch of 1 % moves none by more than 0.007 1/Å, well inside the removal's 0.02; 5 % moves it by up to 0.035.
+    @Test(arguments: [(1.0, 1.0), (1.01, 1.0), (1.03, 1.0), (1.05, 1.0), (1.01, 1.03)])
+    func theRemovalWithTheFittedDistortion(_ ratio: Double, _ scale: Double) throws {
+        let p = try Self.planted()
+        let distortion = MatrixSpotDistortionTests.stretch(ratio: ratio, axisDeg: 166.3, scale: scale)
+        let centre = SIMD2(Double(Self.origin), Double(Self.origin))
+        let scan = p.scan.map { peaks in peaks.map { centre + distortion * ($0 - centre) } }
+        let off = try #require(try Self.map(scan, width: Self.side, height: Self.side))
+        let on = try #require(try Self.map(scan, width: Self.side, height: Self.side, fitsDistortion: true))
+        let without = Tally(off, p), with = Tally(on, p)
+        #expect(off.matrixDistortion == nil)
+        let fit = try #require(on.matrixDistortion)
+        print("FITTED DISTORTION | stretch \(ratio) scale \(scale) | off: \(without)")
+        print("FITTED DISTORTION | stretch \(ratio) scale \(scale) | on:  \(with) | fitted stretch \(fit.stretchRatio) at \(fit.stretchAxisRad * 180 / .pi) deg, mean scale \(fit.meanScale), \(fit.pairCount) pairs, residual \(fit.residualInvAngstrom)")
+        // The residual is given in the measured positions, and the claims replay the run.
+        for i in scan.indices {
+            #expect(on.residual.scan[i].count + on.residual.removedCounts[i] == scan[i].count && on.residual.scan[i].allSatisfy { scan[i].contains($0) })
+            #expect(on.claims(at: i, peaks: scan[i]).filter { $0 == .matrix }.count == on.residual.removedCounts[i], "position \(i)")
+        }
+        // The fit within 0.005 of the planted stretch and scale: either moves the longest matrix disk by about 0.0035 1/Å, a
+        // sixth of the removal's tolerance. Mutation: beta'' disks near a matrix spot paired too (0.0055 low in every case).
+        #expect(abs(fit.stretchRatio - ratio) < 0.005 && abs(fit.meanScale - scale * ratio.squareRoot()) < 0.005, "\(fit)")
+        // With the distortion taken out the scan is the undistorted one, so it is held to that scan's result: every beta''
+        // position found, none called in the matrix, no position without a verdict, no matrix disk left.
+        #expect(with.phaseFound == with.phasePlanted && with.phasePlanted == 36, "\(with)")
+        #expect(with.matrixDisksLeft == 0 && with.falsePhase == 0 && with.notIndexed == 0, "\(with)")
+        if ratio == 1.05 { #expect(without.matrixDisksLeft > 0, "without the fit the stretch leaves matrix disks: \(without)") }
+    }
+
     /// DiffractoKit#130: which disk each phase claimed, from the orientations the run found (a map from the structures records no
     /// library entry to replay). A replay of the run: the matrix claims exactly what the removal took (`removedCounts`), the
     /// phase exactly what the classification matched (`matchedCount`), every usable vector has one claim. At a plain matrix

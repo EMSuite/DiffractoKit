@@ -294,6 +294,7 @@ extension PhaseVectorMatcher {
         guard residual.removedCounts.count == total else { return nil }
         guard total > 0 else { return [] }
         var results = [PhaseOrientationVerdict](repeating: PhaseOrientationVerdict(), count: total)
+        let cancellation = PhaseVectorMatcher.CancellationRecord()
         results.withUnsafeMutableBufferPointer { buffer in
             let box = VerdictBox(buffer.baseAddress!)
             let workers = max(1, min(maximumWorkers ?? ProcessInfo.processInfo.activeProcessorCount, total))
@@ -303,7 +304,7 @@ extension PhaseVectorMatcher {
             DispatchQueue.concurrentPerform(iterations: workers) { worker in
                 var pending = 0
                 for position in Swift.stride(from: worker, to: total, by: workers) {
-                    if isCancelled?() == true { break }
+                    if isCancelled?() == true { cancellation.stop(); break }
                     box.value[position] = searchOrientations(
                         peaks: residual.scan[position], removedCount: residual.removedCounts[position], candidates: candidates,
                         settings: settings, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel)
@@ -313,7 +314,7 @@ extension PhaseVectorMatcher {
                 if let progress, pending > 0 { counter.add(pending, of: total, reporting: progress) }
             }
         }
-        guard isCancelled?() != true else { return nil }
+        guard !cancellation.hasStopped, isCancelled?() != true else { return nil }
         return results
     }
 

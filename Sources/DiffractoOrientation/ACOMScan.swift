@@ -166,10 +166,11 @@ extension ACOMMatcher {
         let workers = max(1, min(maxWorkers ?? ProcessInfo.processInfo.activeProcessorCount, selected.count))
         let batch = max(1, selected.count / (workers * 100))
         let results = SlotBuffer(count: width * height)
+        let cancellation = PhaseVectorMatcher.CancellationRecord()
         DispatchQueue.concurrentPerform(iterations: workers) { worker in
             var pending = 0
             for k in stride(from: worker, to: selected.count, by: workers) {
-                if isCancelled?() == true { break }
+                if isCancelled?() == true { cancellation.stop(); break }
                 let source = selected[k]
                 results.write(match(peaks: peaksAt(source), originX: originX, originY: originY,
                                     invAngstromPerPixel: invAngstromPerPixel), at: source)
@@ -181,7 +182,7 @@ extension ACOMMatcher {
             }
             if progress != nil, pending > 0 { counter.add(pending, report: progress) }
         }
-        if isCancelled?() == true { return nil }
+        if cancellation.hasStopped || isCancelled?() == true { return nil }
         var map = ACOMScanResults(width: width, height: height, templateCount: library.count)
         map.results = results.take()
         return map.expandedPreview(selection: selection)

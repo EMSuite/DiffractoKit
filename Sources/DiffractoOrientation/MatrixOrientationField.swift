@@ -407,6 +407,25 @@ extension PhaseVectorMatcher {
                                                       toleranceInvAngstrom: Double = 0.02,
                                                       excitationSlabInvAngstrom: Double = matrixRemovalSlabInvAngstrom)
         -> MatrixOrientationRegularization? {
+        regularizingMatrixOrientations(field, scan: scan, matcher: matcher, originX: originX, originY: originY,
+                                       invAngstromPerPixel: invAngstromPerPixel,
+                                       directBeamRadiusInvAngstrom: directBeamRadiusInvAngstrom,
+                                       maximumVectorInvAngstrom: maximumVectorInvAngstrom,
+                                       neighbourhoodRadius: neighbourhoodRadius, keepFraction: keepFraction,
+                                       explainedBy: reflections, toleranceInvAngstrom: toleranceInvAngstrom,
+                                       excitationSlabInvAngstrom: excitationSlabInvAngstrom, chosen: nil)
+    }
+
+    /// The same for a run over chosen positions only: a position that is not chosen counts as one outside the scan, so it is
+    /// not among "all the other positions of the window" either. nil: every position.
+    static func regularizingMatrixOrientations(_ field: MatrixOrientationField, scan: [[SIMD2<Double>]],
+                                               matcher: ACOMMatcher,
+                                               originX: Float, originY: Float, invAngstromPerPixel: Double,
+                                               directBeamRadiusInvAngstrom: Double, maximumVectorInvAngstrom: Double,
+                                               neighbourhoodRadius: Int, keepFraction: Float,
+                                               explainedBy reflections: [ACOMReflection]?,
+                                               toleranceInvAngstrom: Double, excitationSlabInvAngstrom: Double,
+                                               chosen: [Bool]?) -> MatrixOrientationRegularization? {
         let width = field.width, height = field.height
         guard scan.count == field.results.count, scan.count == field.orientations.count, neighbourhoodRadius >= 1 else { return nil }
         let (positions, overflow) = width.multipliedReportingOverflow(by: height)
@@ -450,6 +469,7 @@ extension PhaseVectorMatcher {
                 var others = 0
                 for r in max(0, row - min(neighbourhoodRadius, height))...min(height - 1, row + min(neighbourhoodRadius, height)) {
                     for c in max(0, column - min(neighbourhoodRadius, width))...min(width - 1, column + min(neighbourhoodRadius, width)) where !(r == row && c == column) {
+                        if let chosen, !chosen[r * width + c] { continue }
                         others += 1
                         if reduced[r * width + c] != nil { neighbours.append(r * width + c) }
                     }
