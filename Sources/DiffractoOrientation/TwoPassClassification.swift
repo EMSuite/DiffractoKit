@@ -164,6 +164,10 @@ extension PhaseVectorMatcher {
     ///   - matrixToleranceInvAngstrom: how near a vector must lie to a predicted matrix spot to be the matrix's, Å⁻¹: the
     ///     tolerance the removal was run with (DiffractoKit#106). It decides which removed vectors are the position's own
     ///     matrix spots and which vectors of the whole pattern are a phase's own.
+    ///   - maximumWorkers: the most threads each pass uses; nil uses the active processor count. It moves no number.
+    ///   - isCancelled: polled before every position of either pass, from worker threads.
+    ///   - progress: 0 to 1, rising: the free search up to 0.8, the relationships learned at 0.85, the classification against
+    ///     the variants from there to 1, from worker threads.
     /// - Returns: nil when the lengths disagree or the run was cancelled.
     public static func classifyInTwoPasses(residual: MatrixResidualScan, matrixOrientations: [simd_double3x3?],
                                            phases: [TwoPassPhase], matrixSymmetry: CrystalOrientationSymmetry,
@@ -212,6 +216,7 @@ extension PhaseVectorMatcher {
         // merged one refined again.
         var relationships: [[LearnedOrientationRelationship]] = []
         for k in phases.indices {
+            if isCancelled?() == true { return nil }
             let rough = learnOrientationRelationships(matrixOrientations: matrixOrientations, verdicts: free, candidateIndex: k,
                                                       matrixSymmetry: matrixSymmetry, precipitateSymmetry: phases[k].symmetry,
                                                       minimumPositions: minimumPositions)
@@ -232,41 +237,17 @@ extension PhaseVectorMatcher {
         // 3 and 4. every position against the variants.
         let sets = zip(candidates, relationships).map { PhaseVariantSet(candidate: $0, relationships: $1) }
         let onAllSpots = scan != nil && matrixReflections != nil
-        var verdicts = [PhaseOrientationVerdict](repeating: PhaseOrientationVerdict(), count: total)
-        var single = [PhaseOrientationVerdict?](repeating: nil, count: total)   // indexed on one own vector: for the neighbour rule
-        let step = max(1, total / 100)
-        for i in 0..<total {
-            if let progress, i % step == 0 { progress(0.85 + 0.15 * Double(i) / Double(total)) }
-            // Polled as often as progress is reported: this pass is most of a large scan's time on one thread, and Stop
-            // used to wait for all of it (#224).
-            if i % step == 0, isCancelled?() == true { return nil }
-            // The whole pattern, without what the removal took for a neighbouring grain (DiffractoKit#103).
-            var whole: [SIMD2<Double>]? = scan?[i]
-            if let all = whole, let reflections = matrixReflections {
-                whole = patternWithoutNeighbouringGrainSpots(all: all, left: residual.scan[i], matrixOrientation: matrixOrientations[i],
-                                                             matrixReflections: reflections, originX: originX, originY: originY,
-                                                             invAngstromPerPixel: invAngstromPerPixel,
-                                                             matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
-                                                             directBeamRadiusInvAngstrom: passTwo.directBeamRadiusInvAngstrom)
-            }
-            var v = classifyAgainstVariants(peaks: residual.scan[i], removedCount: residual.removedCounts[i],
-                                            matrixOrientation: matrixOrientations[i], phases: sets, settings: passTwo,
-                                            originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
-                                            matrixReflections: matrixReflections, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
-                                            allPeaks: whole, countsSingleOwnVector: true)
-            if onAllSpots, matrixOrientations[i] != nil, v.verdict == .indexed, v.survivingCount <= passTwo.directMatrixMaximumVectors {
-                single[i] = v
-                v.verdict = .matrix
-                v.orientation = nil
-            }
-            // A phase with no learned relationship stays on the guarded free search.
-            if v.verdict != .indexed, free[i].verdict == .indexed, relationships[free[i].phaseIndex].isEmpty { v = free[i] }
-            if hasUnusableMatrix[i] {
-                single[i] = nil
-                if v.verdict == .indexed { v.verdict = .notIndexed; v.orientation = nil }
-            }
-            verdicts[i] = v
-        }
+        // On worker threads, as the free search: a position reads only what the learning fixed and writes only its own slot, so
+        // the worker count moves no number (#224). The neighbour rule reads the neighbours' verdicts and stays after the loop.
+        let pass = SecondPass(residual: residual, matrixOrientations: matrixOrientations, phases: sets, relationships: relationships,
+                              settings: passTwo, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+                              matrixReflections: matrixReflections, scan: scan, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
+                              freeSearch: free, hasUnusableMatrix: hasUnusableMatrix)
+        var secondProgress: (@Sendable (Double) -> Void)?
+        if let progress { secondProgress = { @Sendable fraction in progress(0.85 + 0.15 * fraction) } }
+        guard let second = pass.run(maximumWorkers: maximumWorkers, isCancelled: isCancelled, progress: secondProgress) else { return nil }
+        var verdicts = second.verdicts
+        let single = second.single   // indexed on one own vector: for the neighbour rule
         var supported = [Bool](repeating: false, count: total)
         if usesNeighbourSupport, onAllSpots, scanWidth > 0, total % scanWidth == 0 {
             let height = total / scanWidth
@@ -304,5 +285,96 @@ extension PhaseVectorMatcher {
         }
         return TwoPassClassification(verdicts: verdicts, freeSearch: free, relationships: relationships, relationAnglesRad: angles,
                                      neighbourSupported: supported)
+    }
+}
+
+/// The classification against the variants (steps 3 and 4 of the file header) at every position of a scan: what every position
+/// reads, fixed before the pass begins.
+private struct SecondPass: Sendable {
+    let residual: MatrixResidualScan
+    let matrixOrientations: [simd_double3x3?]
+    let phases: [PhaseVariantSet]
+    let relationships: [[LearnedOrientationRelationship]]
+    /// The free search's settings without the chance guard.
+    let settings: PhaseOrientationSearchSettings
+    let originX: Float, originY: Float
+    let invAngstromPerPixel: Double
+    let matrixReflections: [ACOMReflection]?
+    let scan: [[SIMD2<Double>]]?
+    let matrixToleranceInvAngstrom: Double
+    let freeSearch: [PhaseOrientationVerdict]
+    let hasUnusableMatrix: [Bool]
+
+    /// One position's verdict under the firm rule, and the verdict it would have on one vector of its own (for the neighbour
+    /// rule; nil where that is not the case). It reads no other position's verdict.
+    func classify(_ i: Int) -> (verdict: PhaseOrientationVerdict, single: PhaseOrientationVerdict?) {
+        // The whole pattern, without what the removal took for a neighbouring grain (DiffractoKit#103).
+        var whole: [SIMD2<Double>]? = scan?[i]
+        if let all = whole, let reflections = matrixReflections {
+            whole = PhaseVectorMatcher.patternWithoutNeighbouringGrainSpots(
+                all: all, left: residual.scan[i], matrixOrientation: matrixOrientations[i],
+                matrixReflections: reflections, originX: originX, originY: originY,
+                invAngstromPerPixel: invAngstromPerPixel,
+                matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
+                directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom)
+        }
+        var single: PhaseOrientationVerdict?
+        var v = PhaseVectorMatcher.classifyAgainstVariants(
+            peaks: residual.scan[i], removedCount: residual.removedCounts[i],
+            matrixOrientation: matrixOrientations[i], phases: phases, settings: settings,
+            originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+            matrixReflections: matrixReflections, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
+            allPeaks: whole, countsSingleOwnVector: true)
+        let onAllSpots = scan != nil && matrixReflections != nil
+        if onAllSpots, matrixOrientations[i] != nil, v.verdict == .indexed, v.survivingCount <= settings.directMatrixMaximumVectors {
+            single = v
+            v.verdict = .matrix
+            v.orientation = nil
+        }
+        // A phase with no learned relationship stays on the guarded free search.
+        let free = freeSearch[i]
+        if v.verdict != .indexed, free.verdict == .indexed, relationships[free.phaseIndex].isEmpty { v = free }
+        if hasUnusableMatrix[i] {
+            single = nil
+            if v.verdict == .indexed { v.verdict = .notIndexed; v.orientation = nil }
+        }
+        return (v, single)
+    }
+
+    /// ``classify(_:)`` at every position, dealt to the workers round-robin. nil when the run was cancelled.
+    func run(maximumWorkers: Int?, isCancelled: (@Sendable () -> Bool)?, progress: (@Sendable (Double) -> Void)?)
+        -> (verdicts: [PhaseOrientationVerdict], single: [PhaseOrientationVerdict?])? {
+        let total = residual.scan.count
+        var verdicts = [PhaseOrientationVerdict](repeating: PhaseOrientationVerdict(), count: total)
+        var single = [PhaseOrientationVerdict?](repeating: nil, count: total)
+        guard total > 0 else { return (verdicts, single) }
+        verdicts.withUnsafeMutableBufferPointer { verdictBuffer in
+            single.withUnsafeMutableBufferPointer { singleBuffer in
+                let slots = Slots(verdicts: verdictBuffer.baseAddress!, single: singleBuffer.baseAddress!)
+                let workers = max(1, min(maximumWorkers ?? ProcessInfo.processInfo.activeProcessorCount, total))
+                let counter = PhaseVectorMatcher.ProgressCounter()
+                let batch = max(1, total / (workers * 100))
+                DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                    var pending = 0
+                    for position in Swift.stride(from: worker, to: total, by: workers) {
+                        if isCancelled?() == true { break }
+                        let out = classify(position)
+                        slots.verdicts[position] = out.verdict
+                        slots.single[position] = out.single
+                        pending += 1
+                        if let progress, pending >= batch { counter.add(pending, of: total, reporting: progress); pending = 0 }
+                    }
+                    if let progress, pending > 0 { counter.add(pending, of: total, reporting: progress) }
+                }
+            }
+        }
+        guard isCancelled?() != true else { return nil }
+        return (verdicts, single)
+    }
+
+    /// The two result arrays; every index is written by exactly one worker.
+    private struct Slots: @unchecked Sendable {
+        let verdicts: UnsafeMutablePointer<PhaseOrientationVerdict>
+        let single: UnsafeMutablePointer<PhaseOrientationVerdict?>
     }
 }
