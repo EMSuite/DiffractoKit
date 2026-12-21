@@ -123,12 +123,15 @@ extension PhaseVectorMatcher {
         /// 0 when every axis is. nil when the fit did not come from
         /// `fitZoneAxis`.
         public let rivalFraction: Double?
-        /// 100 · (1 − rival / own): the orientation reliability of ASTAR's
-        /// template matching (Rauch et al., Z. Kristallogr. 225 (2010) 103), Q1
-        /// and Q2 being the matching index of a solution and of the best one not
-        /// equivalent to it. DEVIATION: the index here is the explained fraction,
-        /// not a correlation. 0 when a rival explains as much or more, so at most
-        /// one family of a sweep is above the bar. nil without a rival fraction.
+        /// 100 · (1 − rival / own): the form of the reliability index of
+        /// template matching, R = 100 · (1 − Q2 / Q1) with Q1 and Q2 the
+        /// correlation indexes of the best matching solutions (as given by Oney
+        /// et al., arXiv:2510.20729, Supplementary Information). TWO CHOICES OF
+        /// THIS KIT: the index here is the explained fraction, not a
+        /// correlation, and symmetry-equivalent axes are left out of Q2, which
+        /// that source does not discuss. 0 when a rival explains as much or
+        /// more, so at most one family of a sweep is above the bar. nil without
+        /// a rival fraction.
         ///
         /// WHAT IT SAYS: whether the data prefer this family over every other
         /// low-index axis, not that the axis is right. MEASURED in a NumPy port
@@ -136,9 +139,26 @@ extension PhaseVectorMatcher {
         /// ⟨110⟩ 82, ⟨112⟩ 71, ⟨100⟩ 70, ⟨111⟩ 67, ⟨012⟩ 33 and ⟨122⟩ 0. The
         /// ⟨122⟩ is a real ambiguity: a ⟨100⟩ explains each of its six
         /// reflections within 0.02 Å⁻¹. The median rule called both informative.
-        /// Truths outside the list of 49 ([013], [113], [123], [133], [023],
-        /// [357], [159], degraded as for the median above) gave 0–12, and a single row of
-        /// reflections 0–6.
+        /// Degraded as for the median above, a ⟨122⟩ can still clear the bar at
+        /// 2° steps: at 10 of 75 in-plane angles (up to 29, each time as the
+        /// true ⟨122⟩), and in a second, independent port at 9 of 25, five of
+        /// them as a wrong ⟨100⟩ (up to 28). At 1° steps neither found one. A
+        /// single row of reflections gave 0–6.
+        ///
+        /// LIMIT, a true axis outside the sweep: it can be answered by a WRONG
+        /// axis that clears both rules. The explained fraction does not count
+        /// predicted reflections that are absent, so an axis whose pattern holds
+        /// every measured spot explains them all: noise-free at a reach of
+        /// 0.9 Å⁻¹, aluminium [114] and [115] are won by a ⟨110⟩ with 67 and
+        /// [135] by a ⟨110⟩ with 50, 34, 35 and 17 degrees from the truth. The
+        /// median rule passed them too. Others ([013], [113], [123]) gave 0.
+        ///
+        /// LIMIT, axes that are nearly equivalent: the pair radius cannot tell
+        /// them apart, so they are each other's rival with 0 where the median
+        /// rule passed. Noise-free at 1.2 Å⁻¹: [021] and [012] of a cell of
+        /// class m-3 (pyrite), which differ in intensities alone; [001] and
+        /// [100], or [110] and [101], of a face-centred tetragonal cell with
+        /// c/a 1.01 (at 1.05, [001] has 80).
         ///
         /// LIMIT: vectors pointing nowhere can put one axis ahead by a few
         /// matches (up to 38 on 64 random patterns); `isAboveChance` refuses
@@ -151,7 +171,9 @@ extension PhaseVectorMatcher {
             let own = explainedFraction
             return own > 0 ? max(0, 100 * (1 - rivalFraction / own)) : 0
         }
-        /// The reliability from which ASTAR's descriptions take a solution as sure.
+        /// The reliability from which a solution counts as sure: "between 15 and
+        /// 100 are considered confident" (Oney et al., as above, for the
+        /// correlation index).
         public static let reliableFrom = Double(BestPhaseMatching.publishedReliableAbove)
 
         /// Does this axis stand out from the wrong axes of its own sweep:
@@ -257,7 +279,9 @@ extension PhaseVectorMatcher {
     /// cubic cell written with the identity alone would make [100] and [010] rivals.
     ///
     /// `isCancelled` is polled before each axis; one true answer ends the sweep with no fits. A ranking of the axes done so
-    /// far would name the best of a part of them.
+    /// far would name the best of a part of them. The empty array of a stopped sweep is the same as that of a sweep that
+    /// found nothing: a caller that passes `isCancelled` tells them apart by its own stop, kept where it was raised (a
+    /// closure that takes its answer back must be remembered by the caller).
     public static func fitZoneAxis(scan: [[SIMD2<Double>]], scanWidth: Int, scanHeight: Int,
                                     crystal: CrystalStructure,
                                     referenceSettings: PhaseReferenceSettings,

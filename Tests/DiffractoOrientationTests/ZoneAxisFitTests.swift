@@ -399,6 +399,24 @@ import DiffractoOrientation
         }
     }
 
+    /// KNOWN LIMIT, recorded and not wanted: aluminium down [114], which is not among the 49 axes. All six reflections it shows
+    /// within 0.9 Å⁻¹ also lie on ⟨110⟩'s pattern, and the explained fraction does not count the ⟨110⟩ reflections that are
+    /// absent, so a ⟨110⟩ 34 degrees away wins with both rules cleared. When this fails because the verdict is no longer
+    /// informative, the limit is gone: rewrite it here, in `reliability` and in docs/parity.md.
+    @Test func aTrueAxisOutsideTheSweepCanBeAnsweredWrongly() throws {
+        #expect(!PhaseReferenceLibrary.lowIndexZoneAxes.contains { family($0) == [1, 1, 4] })
+        let spots = planted(SIMD3(1, 1, 4), reach: 0.9, turnedDeg: 36)
+        #expect(spots.count == 6)
+        let fits = try sweepAl(Array(repeating: spots, count: 4), reach: 0.9)
+        let winner = try #require(fits.first)
+        #expect(family(winner.zoneAxis) == [0, 1, 1])
+        #expect(winner.explainedFraction == 1)
+        let reliability = try #require(winner.reliability)
+        #expect(abs(reliability - 200.0 / 3) < 0.1)
+        #expect(winner.sweepRatio >= PhaseVectorMatcher.ZoneAxisFit.informativeSweepRatio, "the median rule refused it")
+        #expect(winner.isInformative(multiple: PhaseVectorSettings().chanceMatchMultiple))
+    }
+
     /// The families follow the structure, not the metric's name or the operations it was written with: the aluminium fixture
     /// lists the identity alone and has six families of the 49 axes; a tetragonal cell keeps [001] apart from [100].
     @Test func theFamiliesAreTheStructuresOwn() throws {
