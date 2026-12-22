@@ -54,7 +54,8 @@ Live:
 - Bonds for a crystal view by VESTA's cut-offs, as pymatgen's `CutOffDictNN.from_preset("vesta_2019")` gives them
   (`CrystalStructure.bonds`): metals show none; the table is generated from pymatgen's file.
 - Pattern geometry: ring and ellipse fits, calibration, zone axes, indexing; the ring-sequence assignment of a known crystal,
-  Δq from several rings, and the single-pattern beam centre (`PatternCentre.find` refuses a blocked beam; `FriedelCentre`
+  Δq from several rings, Δq from the spots of a crystal on a stated zone axis, which says what ruled out the other scales or
+  refuses a tie (`LinearScale.estimateOnZoneAxis`, #289), and the single-pattern beam centre (`PatternCentre.find` refuses a blocked beam; `FriedelCentre`
   finds the centre of a pattern with one), radial profile and spot refinement.
 - The spots of one pattern (`PatternSpots`): py4DSTEM's `get_maxima_2D` exactly, then a radial background, the beam left
   out and each spot refined.
@@ -129,6 +130,7 @@ merged as kit functions; none is used by `PhaseVectorMatcher.map`. State of 2026
 | guard | #103 | A neighbouring grain's spots are no phase's vectors: a grain boundary is not called a precipitate (inside `classifyInTwoPasses`) |
 | report | #107 | Which variants predict the same spots within the reach and cannot be told apart (`indistinguishableVariants`) |
 | one call | #99 | Steps 1 to 4 chained with the values they share, returning a `PhaseMap` (`mapFromStructures`); the call an application makes. It runs every position or a choice of them, and says why a position has no phase (#281) |
+| report | #289 | One pattern, or a region's mean, against every variant of the given phases with the map's own score: the score turned away from the fit and the margin to the next candidate that draws other spots (`matchVariants`, `StructurePhaseMapping.match`) |
 
 Where it stands against the bar (typed zone axes through `map`):
 

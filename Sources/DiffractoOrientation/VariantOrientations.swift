@@ -226,16 +226,21 @@ extension OrientationRelationship {
 
 /// The grouping rule shared by `PhaseVectorMatcher.indistinguishableVariants` and `OrientationRelationship.groups(of:grouping:)`.
 enum VariantSpotGrouping {
-    /// Union-find over the pairs whose spot sets cover each other within `toleranceInvAngstrom`.
-    static func groups(_ spots: [[SIMD2<Double>]], toleranceInvAngstrom: Double) -> [[Int]] {
+    /// Whether each spot of either list has a spot of the other within `toleranceInvAngstrom`.
+    static func areOnePattern(_ a: [SIMD2<Double>], _ b: [SIMD2<Double>], toleranceInvAngstrom: Double) -> Bool {
         func covers(_ a: [SIMD2<Double>], _ b: [SIMD2<Double>]) -> Bool {
             a.allSatisfy { s in b.contains { simd_length($0 - s) <= toleranceInvAngstrom } }
         }
+        return covers(a, b) && covers(b, a)
+    }
+
+    /// Union-find over the pairs whose spot sets cover each other within `toleranceInvAngstrom`.
+    static func groups(_ spots: [[SIMD2<Double>]], toleranceInvAngstrom: Double) -> [[Int]] {
         var parent = Array(spots.indices)
         func root(_ i: Int) -> Int { var r = i; while parent[r] != r { r = parent[r] }; return r }
         for i in spots.indices {
             for j in spots.indices where j > i {
-                if covers(spots[i], spots[j]) && covers(spots[j], spots[i]) {
+                if areOnePattern(spots[i], spots[j], toleranceInvAngstrom: toleranceInvAngstrom) {
                     let a = root(i), b = root(j)
                     if a != b { parent[max(a, b)] = min(a, b) }
                 }

@@ -354,52 +354,27 @@ extension PhaseVectorMatcher {
                                   directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom,
                                   maximumVectorInvAngstrom: settings.maximumVectorInvAngstrom)
             : vectors
-        let extra: [SIMD2<Double>] = onAllSpots ? (matrixSpotsHere ?? []) : []
         if scoring.isEmpty { out.verdict = .noData; return out }
+        // The score and the evidence are `VariantScorer`'s, which `matchVariants` calls too.
+        let scorer = VariantScorer(vectors: vectors, scoring: scoring, matrixSpots: matrixSpotsHere, onAllSpots: onAllSpots,
+                                   pairRadiusInvAngstrom: settings.pairRadiusInvAngstrom, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom)
         var bestPerPhase: [Scored] = []
         for (phase, set) in phases.enumerated() {
-            var best: Scored?
+            var bestTrial: VariantScorer.Trial?
             for relationship in set.relationships {
                 for variant in relationship.variants {
-                    let m = variant.transpose * matrixOrientation
-                    let predicted = matrixSpots(reflections: set.candidate.reflections, orientation: m,
-                                                excitationSlabInvAngstrom: set.candidate.excitationSlabInvAngstrom)
-                    guard !predicted.isEmpty else { continue }
-                    let fitted = fittingInPlane(spots: predicted, vectors: vectors, toleranceInvAngstrom: settings.pairRadiusInvAngstrom)
-                    var sum = 0.0, matched = 0
-                    var hits = Set<Int>()
-                    let together = fitted.spots + extra
-                    for u in scoring {
-                        var nearest = 0, distance = Double.infinity
-                        for (k, s) in together.enumerated() { let d = simd_length(u - s); if d < distance { distance = d; nearest = k } }
-                        sum += distance
-                        hits.insert(nearest)
-                        if distance <= settings.pairRadiusInvAngstrom { matched += 1 }
-                    }
-                    let score = sum / Double(hits.count)
-                    if best == nil || score < best!.score {
-                        let c = cos(fitted.rotationRad), s = sin(fitted.rotationRad)
-                        let turned = simd_double3x3(columns: (c * m.columns.0 - s * m.columns.1, s * m.columns.0 + c * m.columns.1, m.columns.2))
-                        // The distinct predicted spots hit within the pair radius that are not on a matrix spot.
-                        var specific = 0, ownVectors = 0, ownMatched = 0
-                        if let matrixSpotsHere {
-                            var own = Set<Int>()
-                            // On the whole pattern a vector on a matrix spot is the matrix's, never the phase's own.
-                            for u in scoring where !(onAllSpots && matrixSpotsHere.contains(where: { simd_length($0 - u) <= matrixToleranceInvAngstrom })) {
-                                ownVectors += 1
-                                var nearest = 0, distance = Double.infinity
-                                for (k, sp) in fitted.spots.enumerated() { let d = simd_length(u - sp); if d < distance { distance = d; nearest = k } }
-                                guard distance <= settings.pairRadiusInvAngstrom else { continue }
-                                ownMatched += 1
-                                if !matrixSpotsHere.contains(where: { simd_length($0 - fitted.spots[nearest]) <= matrixToleranceInvAngstrom }) { own.insert(nearest) }
-                            }
-                            specific = own.count
-                        }
-                        best = Scored(phase: phase, orientation: turned, score: score, matched: matched, spots: fitted.spots.count, specific: specific, ownVectors: ownVectors, ownMatched: ownMatched)
-                    }
+                    guard let trial = scorer.trial(relation: variant, matrixOrientation: matrixOrientation, reflections: set.candidate.reflections,
+                                                   excitationSlabInvAngstrom: set.candidate.excitationSlabInvAngstrom) else { continue }
+                    if let known = bestTrial, !(trial.score < known.score) { continue }
+                    bestTrial = trial
                 }
             }
-            if let best { bestPerPhase.append(best) }
+            if let best = bestTrial {
+                let evidence = scorer.evidence(for: best.spots)
+                bestPerPhase.append(Scored(phase: phase, orientation: best.orientation, score: best.score, matched: best.matched,
+                                           spots: best.spots.count, specific: evidence.specific, ownVectors: evidence.ownVectors,
+                                           ownMatched: evidence.ownMatched))
+            }
         }
         guard var winner = bestPerPhase.first else {
             // Nothing to score against (no relationship learned, or no variant with a spot here): the residual's gate decides,
