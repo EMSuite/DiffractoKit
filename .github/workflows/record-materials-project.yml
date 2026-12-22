@@ -28,11 +28,15 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.head_ref || github.ref_name }}
           persist-credentials: false
+      - id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -65,8 +69,12 @@ jobs:
           name: recordings
           path: ${{ runner.temp }}/recordings
       - name: Commit the recordings
+        env:
+          RECORDED: ${{ needs.record.outputs.sha }}
         run: |
           set -euo pipefail
+          # A branch that moved while `record` ran may hold newer fixtures: never write the older ones over them.
+          [ "$(git rev-parse HEAD)" = "$RECORDED" ] || { echo "The branch moved while recording; run this again."; exit 1; }
           fixtures=Tests/DiffractoCoreTests/Fixtures
           for d in mp-optimade mp-optimade-search; do
             test -d "$RUNNER_TEMP/recordings/$d"
