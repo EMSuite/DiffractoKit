@@ -177,7 +177,11 @@ extension LinearScale {
     /// spot would lie past `kMax` is not tried, neither as the answer nor as a rival. Reflections are expected at every
     /// azimuth up to the outermost spot's radius, so the corners of a square detector count as places where one could be
     /// recorded. Two readings of one net whose scales differ by less than 1 % (a nearly cubic cell on [100]) are one answer,
-    /// the one with the smaller residual.
+    /// the one with the higher agreement, then the smaller residual.
+    /// A missing reflection counts by its |F|², so a crystal whose innermost reflections are weak (GaAs or SrTiO₃ on [001])
+    /// is refused as `.ambiguous` between the true scale and √2 times it even when every spot is there, unless the
+    /// pattern reaches far out: hand in `priorScale` for those. When whole families of reflections are missing from the
+    /// pattern, a wrong scale can come back with `.absentReflections` as its evidence.
     ///
     /// - Parameters:
     ///   - peaksPerPosition: peak positions (pixels), one array per scan position.
@@ -322,7 +326,7 @@ extension LinearScale {
         struct Cluster { var sum: SIMD2<Double>; var count: Int; var positions: Int; var last: Int }
         var clusters: [Cluster] = []
         var positionsWithPeaks = 0
-        for position in stride(from: 0, to: peaks.count, by: max(1, peaks.count / 400)) where !peaks[position].isEmpty {
+        for position in stride(from: 0, to: peaks.count, by: max(1, (peaks.count + 399) / 400)) where !peaks[position].isEmpty {
             positionsWithPeaks += 1
             for p in peaks[position] {
                 var best: Int?

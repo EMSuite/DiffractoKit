@@ -266,6 +266,31 @@ struct LatticeScaleTests {
                                            .kinematic(.unsupportedElements([119])), .invalidInput("x")]
         for e in errors { #expect(e.errorDescription?.isEmpty == false) }
     }
+
+    /// A documented limit: the {200} reflections of GaAs are so weak that their absence hardly counts against √2 times the
+    /// scale, so the complete [001] pattern is a tie. A prior scale 4 % off decides it.
+    @Test func weakInnerReflectionsNeedAPrior() throws {
+        let gaAs = IndexPresets.structure(.cubic(a: 5.653), IndexPresets.fcc.map { AtomSite(z: 31, fractional: $0) }
+            + IndexPresets.fcc.map { AtomSite(z: 33, fractional: $0 + SIMD3(0.25, 0.25, 0.25)) })
+        let zone = ZoneAxis(0, 0, 1)
+        let scan = try Self.plant(gaAs, zone, reach: 1.3).scan()
+        let refused = try Self.refusal(scan, gaAs, zone)
+        guard case .ambiguous(_, let first, _, let second)? = refused else { Issue.record("not refused as a tie: \(String(describing: refused))"); return }
+        let scales = [first, second].sorted()
+        #expect(abs(scales[0] / Self.deltaQ - 1) <= Self.relativeTolerance && abs(scales[1] / (Self.deltaQ * 2.0.squareRoot()) - 1) <= Self.relativeTolerance)
+        let r = try Self.estimate(scan, gaAs, zone, prior: 0.0104)
+        #expect(abs(r.invAngstromPerPixel / Self.deltaQ - 1) <= Self.relativeTolerance && r.decidedBy == .priorScale)
+    }
+
+    /// A scan of more than 400 positions is read at 400 of them at most: of 799, every second
+    /// one.
+    @Test func atMostFourHundredPositionsAreRead() throws {
+        let p = SIMD2<Double>(40, 0), q = SIMD2<Double>(0, 40)
+        // A stride of 2 reads the even positions alone; a stride of 1 would also see the odd ones.
+        let peaks = (0..<799).map { $0.isMultiple(of: 2) ? [p] : [q] }
+        let spots = LinearScale.returningSpots(peaks)
+        #expect(spots.count == 1 && spots.first == p)
+    }
 }
 
 /// A seeded generator (Knuth's LCG, as in the ring tests).
