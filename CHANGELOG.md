@@ -4,6 +4,13 @@ All notable changes to DiffractoKit. Versions are semantic (0.x: a minor release
 reproduces, and against what, are in `docs/parity.md`. From 0.11.0 on, release-please writes each entry from the
 conventional-commit titles of the merged pull requests. The entries up to 0.10.0 use Keep a Changelog's sections (Added, Changed, Fixed, Removed, Migration).
 
+## [0.30.0](https://github.com/EMSuite/DiffractoKit/compare/0.29.0...0.30.0) (2026-12-22)
+
+
+### Features
+
+* the scale from the spots of a stated zone axis, and one pattern matched against every variant ([#290](https://github.com/EMSuite/DiffractoKit/issues/290)) ([f1f0700](https://github.com/EMSuite/DiffractoKit/commit/f1f070099878e52e877b97471503211f14b49cb0))
+
 ## [0.29.0](https://github.com/EMSuite/DiffractoKit/compare/0.28.0...0.29.0) (2026-12-22)
 
 
