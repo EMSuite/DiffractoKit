@@ -3,6 +3,8 @@
 # manifest (URL, date, SHA-256) are committed to the branch the run is for: by hand (Run workflow, choose the branch), or
 # on a pull request that holds the recorder, which records only when the committed recording is of an older selection
 # (record.py's RECORDING). A commit made here starts no CI run; the next push to the branch does.
+# Two jobs: `record` runs the branch's code and the pip packages with a token that only reads; `commit` runs none of either
+# and holds the token that pushes (EMSuite#178).
 name: Record Materials Project responses
 
 on:
@@ -14,7 +16,7 @@ on:
       - .github/workflows/record-materials-project.yml
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: record-mp-${{ github.head_ref || github.ref }}
@@ -30,6 +32,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.head_ref || github.ref_name }}
+          persist-credentials: false
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
@@ -39,9 +42,37 @@ jobs:
         run: python -I -B tools/materials-project/record.py
       - name: Record the search's symmetry (DiffractoKit #263)
         run: python -I -B tools/materials-project/record-search-symmetry.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: recordings
+          path: |
+            Tests/DiffractoCoreTests/Fixtures/mp-optimade
+            Tests/DiffractoCoreTests/Fixtures/mp-optimade-search
+          if-no-files-found: error
+
+  commit:
+    needs: record
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: recordings
+          path: ${{ runner.temp }}/recordings
       - name: Commit the recordings
         run: |
-          git add --all Tests/DiffractoCoreTests/Fixtures/mp-optimade Tests/DiffractoCoreTests/Fixtures/mp-optimade-search
+          set -euo pipefail
+          fixtures=Tests/DiffractoCoreTests/Fixtures
+          for d in mp-optimade mp-optimade-search; do
+            test -d "$RUNNER_TEMP/recordings/$d"
+            rsync -r --delete "$RUNNER_TEMP/recordings/$d/" "$fixtures/$d/"
+          done
+          git add --all "$fixtures/mp-optimade" "$fixtures/mp-optimade-search"
           if git diff --cached --quiet; then echo "nothing new"; exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
