@@ -95,7 +95,7 @@ public struct LatticeScaleEstimate: Sendable, Equatable {
     public let isMirrored: Bool
     /// The reflections found, by |g|, then hkl.
     public let reflections: [LatticeScaleReflection]
-    /// Peaks on one of `reflections` (within 1 % of their radius, 1 px at least), of `totalPeaks` outside the unobserved radius.
+    /// Peaks on one of `reflections` (within 1 % of their radius, 1 px at least), of `totalPeaks` outside the unobserved radius, the direct beam not counted.
     public let matchedPeaks: Int
     public let totalPeaks: Int
     /// The rms distance of the matched peaks from their predicted positions, pixels.
@@ -184,7 +184,8 @@ extension LinearScale {
     /// pattern, a wrong scale can come back with `.absentReflections` as its evidence.
     ///
     /// - Parameters:
-    ///   - peaksPerPosition: peak positions (pixels), one array per scan position.
+    ///   - peaksPerPosition: peak positions (pixels), one array per scan position. The direct beam may be among them: a peak
+    ///     within 1 px of the origin is taken for it and dropped.
     ///   - origin: the direct beam (pixels). With one origin per position, hand in differences and `.zero`.
     ///   - unobservedRadiusPixels: inside this radius no peak could have been recorded, or none is to be used (the central
     ///     disk, a beam stop, a detection mask). Peaks inside are dropped, and a reflection predicted there is never missed.
@@ -209,7 +210,9 @@ extension LinearScale {
         let peaks: [[SIMD2<Double>]] = peaksPerPosition.map { list in
             list.map { $0 - origin }.filter { p in
                 let r = simd_length(p)
-                return r.isFinite && r > 0 && r > unobservedRadiusPixels
+                // At the origin lies the reflection 000: a peak within a spot's own tolerance of it is the direct beam. Kept, it
+                // would be the innermost measured spot, and no place would be left inside it to say that nothing is there.
+                return r.isFinite && r > LatticeNetMatcher.tolerance(0) && r > unobservedRadiusPixels
             }
         }
         let spots = returningSpots(peaks)

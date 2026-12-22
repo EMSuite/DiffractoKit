@@ -168,6 +168,22 @@ struct LatticeScaleTests {
         #expect(abs(found / Self.deltaQ - 0.5.squareRoot()) < 1e-6 && abs(prior / Self.deltaQ - 1) < 1e-6)
     }
 
+    /// A detector that finds the direct beam too, 0.3 px off the origin, with nothing said to be hidden: the answer, its
+    /// evidence, the refusal of a prior scale that fits the hidden net and the peak count are those without the beam peak.
+    /// Mutation: only a peak exactly at the origin dropped (the evidence becomes `.absentReflections`, the refusal an answer).
+    @Test func theDirectBeamAmongThePeaksIsNotASpot() throws {
+        let al = CrystalPresets.aluminum, zone = ZoneAxis(0, 0, 1)
+        let beamPeak = Self.origin + SIMD2<Double>(0.3, 0)
+        let narrow = try Self.plant(al, zone, reach: 0.72).scan()
+        let clean = try Self.estimate(narrow, al, zone, unobserved: 0)
+        let r = try Self.estimate(narrow.map { $0 + [beamPeak] }, al, zone, unobserved: 0)
+        #expect(r == clean && r.decidedBy == .innerReflections, "\(r.decidedBy)")
+
+        let hidden = try Self.plant(al, zone, reach: 1.0, without: Self.isTwoHundred).scan().map { $0 + [beamPeak] }
+        let refused = try Self.refusal(hidden, al, zone, unobserved: 0, prior: 0.0104)
+        guard case .priorDisagrees? = refused else { Issue.record("not refused: \(String(describing: refused))"); return }
+    }
+
     /// Two, then three, of the four {200} missing everywhere (a mask, a tilt): the one that is measured shows the family, so the
     /// scale stays. Mutation: a missing reflection counted although an equivalent is measured (three missing: √2 too small).
     @Test func someMissingInnerDisksDoNotMoveTheScale() throws {
