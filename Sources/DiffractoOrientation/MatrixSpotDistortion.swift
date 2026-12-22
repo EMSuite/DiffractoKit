@@ -93,7 +93,9 @@ extension PhaseVectorMatcher {
     /// in-plane fit of the matrix removal, and every predicted spot is paired with its nearest usable measured vector when that
     /// vector has no nearer spot and lies within `pairRadiusInvAngstrom`: at most one vector per spot, so a precipitate's disk
     /// beside a matrix disk does not enter. LIMIT: it does enter where the matrix disk itself is missing, or where the
-    /// distortion moved the matrix disk farther from its predicted place than the precipitate's lies. One linear map is fitted to all pairs, the pairs are made again against the
+    /// distortion moved the matrix disk farther from its predicted place than the precipitate's lies. The stretch ratio, too, can
+    /// then come out worse than with nearest pairing, when foreign disks sit beside every matrix spot and matrix disks are missing
+    /// (a NumPy replica: 1.007 for a planted 1.05 with the disks 0.035 Å⁻¹ inwards). One linear map is fitted to all pairs, the pairs are made again against the
     /// predicted spots carried by that map, and it is fitted once more.
     ///
     /// - Parameters:

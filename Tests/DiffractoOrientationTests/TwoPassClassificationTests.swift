@@ -8,6 +8,7 @@
 //  Planted truth: beta'' in aluminium at Andersen's relationship, as in OrientationRelationshipLearningTests.
 //
 
+import DiffractoKitTestSupport
 import Testing
 import Foundation
 import simd
@@ -217,15 +218,6 @@ import DiffractoOrientation
             maxWorkers: 1, isCancelled: { inMatch.poll() })
         #expect(match == nil)
     }
-}
-
-/// Says stop once, at the poll of the given number, and never again.
-private final class StopOnce: @unchecked Sendable {
-    private let lock = NSLock()
-    private let at: Int
-    private var polls = 0
-    init(atPoll at: Int) { self.at = at }
-    func poll() -> Bool { lock.lock(); defer { lock.unlock() }; polls += 1; return polls == at }
 }
 
 /// Holds the first thread that polls for cancellation in the second pass until a second one does, so a pass on one thread

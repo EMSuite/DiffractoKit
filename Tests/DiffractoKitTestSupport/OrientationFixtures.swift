@@ -103,7 +103,7 @@ package extension PhaseVectorMatcher {
                             referenceSettings: PhaseReferenceSettings, settings: PhaseVectorSettings,
                             originX: Float, originY: Float, invAngstromPerPixel: Double,
                             candidateAxes: [SIMD3<Int>] = PhaseReferenceLibrary.lowIndexZoneAxes,
-                            inPlaneStepDeg: Double = 5, sampleLimit: Int = 400) -> [ZoneAxisFit] {
+                            inPlaneStepDeg: Double? = nil, sampleLimit: Int = 400) -> [ZoneAxisFit] {
         try! fitZoneAxis(scan: scan.peaks, scanWidth: scan.scanWidth, scanHeight: scan.scanHeight, crystal: crystal,
                          referenceSettings: referenceSettings, settings: settings, originX: originX, originY: originY,
                          invAngstromPerPixel: invAngstromPerPixel, candidateAxes: candidateAxes,
@@ -115,4 +115,13 @@ package extension PhaseVectorMatcher {
 package func pinnedSymmetry(_ symbol: String) -> CrystalOrientationSymmetry? {
     if symbol == "-3m1" { return CrystalOrientationSymmetry(laueClass: .threeBarM, setting: .threeBarMOne) }
     return LaueClass(rawValue: symbol).map { CrystalOrientationSymmetry(laueClass: $0) }
+}
+
+/// Says stop once, at the poll of the given number, and never again.
+package final class StopOnce: @unchecked Sendable {
+    private let lock = NSLock()
+    private let at: Int
+    private var polls = 0
+    package init(atPoll at: Int) { self.at = at }
+    package func poll() -> Bool { lock.lock(); defer { lock.unlock() }; polls += 1; return polls == at }
 }

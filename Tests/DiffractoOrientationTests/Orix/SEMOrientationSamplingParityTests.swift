@@ -9,6 +9,7 @@
 //
 
 import DiffractoGeometry
+import DiffractoKitTestSupport
 import Foundation
 @testable import DiffractoOrientation
 import XCTest
@@ -80,6 +81,16 @@ nonisolated final class SEMOrientationSamplingParityTests: XCTestCase {
         XCTAssertThrowsError(try OrientationSampling.semiEdgeSteps(resolution: 1000))   // N rounds to 0
         XCTAssertThrowsError(try OrientationSampling.local(resolution: 2, gridWidth: 0)) {
             XCTAssertEqual($0 as? OrientationSampling.Error, .gridWidthOutOfRange(0))
+        }
+    }
+
+    /// A stop said once, to one slab of the walk, and then taken back still throws: the sample without that band's slabs is
+    /// never returned as the whole one (the defect of DiffractoKit#285).
+    func testAStopHeardOnceThrows() {
+        let stop = StopOnce(atPoll: 3)
+        XCTAssertThrowsError(try OrientationSampling.fundamental(resolution: 10, pointGroup: PointGroup.oh,
+                                                                 isCancelled: { stop.poll() })) {
+            XCTAssertTrue($0 is CancellationError, "\($0)")
         }
     }
 
