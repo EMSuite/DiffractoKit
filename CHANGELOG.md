@@ -4,6 +4,18 @@ All notable changes to DiffractoKit. Versions are semantic (0.x: a minor release
 reproduces, and against what, are in `docs/parity.md`. From 0.11.0 on, release-please writes each entry from the
 conventional-commit titles of the merged pull requests. The entries up to 0.10.0 use Keep a Changelog's sections (Added, Changed, Fixed, Removed, Migration).
 
+## [0.29.0](https://github.com/EMSuite/DiffractoKit/compare/0.28.0...0.29.0) (2026-12-22)
+
+
+### Features
+
+* phase mapping from structures runs chosen positions and says why a position has no phase; matrix spot distortion pairs one disk per spot (its numbers change) ([#283](https://github.com/EMSuite/DiffractoKit/issues/283)) ([8b899c5](https://github.com/EMSuite/DiffractoKit/commit/8b899c5c2a696a46b898832bd385831190f90798))
+
+
+### Bug Fixes
+
+* the zone axis search turns in steps fine enough for the pattern and judges the best other axis (which axes count as sure changes); a stopped search never returns part of a result ([#288](https://github.com/EMSuite/DiffractoKit/issues/288)) ([7e1df70](https://github.com/EMSuite/DiffractoKit/commit/7e1df70353e2e68bbac8df3b3a90e780e611c40f))
+
 ## [0.28.0](https://github.com/EMSuite/DiffractoKit/compare/0.27.0...0.28.0) (2026-12-11)
 
 
