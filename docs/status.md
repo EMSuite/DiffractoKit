@@ -130,6 +130,7 @@ merged as kit functions; none is used by `PhaseVectorMatcher.map`. State of 2026
 | guard | #103 | A neighbouring grain's spots are no phase's vectors: a grain boundary is not called a precipitate (inside `classifyInTwoPasses`) |
 | report | #107 | Which variants predict the same spots within the reach and cannot be told apart (`indistinguishableVariants`) |
 | one call | #99 | Steps 1 to 4 chained with the values they share, returning a `PhaseMap` (`mapFromStructures`); the call an application makes. It runs every position or a choice of them, and says why a position has no phase (#281) |
+| report | #289 | One pattern, or a region's mean, against every variant of the given phases with the map's own score: the score turned away from the fit and the margin to the next candidate that draws other spots (`matchVariants`, `StructurePhaseMapping.match`) |
 
 Where it stands against the bar (typed zone axes through `map`):
 
