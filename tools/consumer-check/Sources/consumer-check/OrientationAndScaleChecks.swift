@@ -47,6 +47,15 @@ func runOrientationAndScaleChecks(_ r: inout Report) throws {
     let q = LinearScale.fit(ringRadiiPixels: al.map { $0 / 0.0125 }, indexedInvAngstrom: al)
     r.near("delta q from four rings", q?.invAngstromPerPixel ?? .nan, 0.0125, 1e-12)
 
+    // the scale from the spots of a stated zone axis: Al [001] out to {220}, decided by the empty inner places
+    let side = 2 / 4.0495 / 0.01
+    var net: [SIMD2<Double>] = []
+    for x in -1 ... 1 { for y in -1 ... 1 where x != 0 || y != 0 { net.append(SIMD2<Double>(Double(x) * side, Double(y) * side)) } }
+    let lattice = try LinearScale.estimateOnZoneAxis(peaksPerPosition: [net], origin: SIMD2<Double>(0, 0), crystal: CrystalPresets.aluminum,
+                                                     zoneAxis: ZoneAxis(0, 0, 1), unobservedRadiusPixels: 5)
+    r.near("delta q from an Al [001] net", lattice.invAngstromPerPixel, 0.01, 1e-9)
+    r.check("the inner places decided it", lattice.decidedBy == .innerReflections && lattice.matchedPeaks == 8)
+
     // pattern measurements
     let n = 128
     var px = [Float](repeating: 10, count: n * n)

@@ -54,7 +54,8 @@ Live:
 - Bonds for a crystal view by VESTA's cut-offs, as pymatgen's `CutOffDictNN.from_preset("vesta_2019")` gives them
   (`CrystalStructure.bonds`): metals show none; the table is generated from pymatgen's file.
 - Pattern geometry: ring and ellipse fits, calibration, zone axes, indexing; the ring-sequence assignment of a known crystal,
-  Δq from several rings, and the single-pattern beam centre (`PatternCentre.find` refuses a blocked beam; `FriedelCentre`
+  Δq from several rings, Δq from the spots of a crystal on a stated zone axis, which says what ruled out the other scales or
+  refuses a tie (`LinearScale.estimateOnZoneAxis`, #289), and the single-pattern beam centre (`PatternCentre.find` refuses a blocked beam; `FriedelCentre`
   finds the centre of a pattern with one), radial profile and spot refinement.
 - The spots of one pattern (`PatternSpots`): py4DSTEM's `get_maxima_2D` exactly, then a radial background, the beam left
   out and each spot refined.
