@@ -1,5 +1,5 @@
-# DiffractoKit CI: the gate (`swift test -c release`), the consumer check, the README consumer, the example and an iOS
-# Simulator build.
+# DiffractoKit CI: the gate (`swift test -c release`), the consumer check, the README consumer, the example and an iPad
+# Simulator build, all in one job on every pull request.
 #
 # The package's floor is macOS 15 / iOS 18 (since 0.2.0) with tools 6.2; the macos-26 image with Xcode 26.6 is pinned below.
 # Xcode 26.6's compiler crashed in its SIL ownership verifier on `catch SomeError.someCase { ... }` clauses in the tests
@@ -111,18 +111,21 @@ jobs:
         run: |
           swift build -c release --product diffracto-example
           "$(swift build -c release --show-bin-path)/diffracto-example"
+      # In this job, so it needs no second Mac; also after a red test, so one run says both. GitHub's runner has the iOS Simulator platform,
+      # an org Mac runner's user does not.
+      - name: Build the libraries for iPad (Simulator, not run)
+        if: ${{ !cancelled() && runner.environment == 'github-hosted' }}
+        run: xcodebuild -scheme DiffractoKit-Package -destination 'generic/platform=iOS Simulator' -quiet build
 
   post-merge:
-    name: iOS build (after merge)
-    # Not on pull requests: the free plan's macOS runners are scarce, so the extra builds run on main, tags and by hand.
-    if: github.event_name != 'pull_request'
-    # GitHub's runner, always: it has the iOS Simulator platform installed, which the Mac runner's user does not
-    # (the iOS step failed there). The job runs after the merge and blocks nothing, so the queue does not matter.
+    name: iPad build (after merge, when `test` ran on an org Mac)
+    # An org Mac's user has no iOS platform: the iPad build that `test` skipped there is made here, on GitHub's runner.
+    if: github.event_name != 'pull_request' && vars.MACEM_MAC_RUNNER
     runs-on: macos-26
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
-      - name: Build the libraries for iOS (Simulator, not run)
+      - name: Build the libraries for iPad (Simulator, not run)
         run: xcodebuild -scheme DiffractoKit-Package -destination 'generic/platform=iOS Simulator' -quiet build
 
   version:
