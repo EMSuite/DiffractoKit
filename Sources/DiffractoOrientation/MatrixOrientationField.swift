@@ -202,7 +202,7 @@ extension PhaseVectorMatcher {
     /// are turned in the plane by the rotation that best lays them on the measured vectors (least squares over the pairs
     /// within three tolerances, twice, at most ``matrixInPlaneCorrectionLimitRad``; none with fewer than two pairs), and
     /// every usable measured vector within `toleranceInvAngstrom` of one of them is removed. A position without an
-    /// orientation loses nothing.
+    /// orientation loses nothing. The positions are dealt over all cores; the result does not depend on how many.
     ///
     /// - Parameters:
     ///   - scan: the scan the field was made from, in detector pixels.
@@ -390,7 +390,7 @@ extension PhaseVectorMatcher {
     /// stays where it is, and a grain of a few positions inside another stays, because their patterns do not fit the
     /// neighbours' zone. The neighbourhood is read from the input field, so the result does not depend on the order of
     /// the positions. A replaced position carries the template's bin angle (the matcher's in-plane refinement is not applied
-    /// to it); the removal fits the angle anyway.
+    /// to it); the removal fits the angle anyway. The positions are dealt over all cores.
     ///
     /// - Parameters:
     ///   - scan: the scan the field was made from, in detector pixels.

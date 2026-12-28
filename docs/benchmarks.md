@@ -87,7 +87,7 @@ The raw lines of the run below are `tools/benchmarks/results/2026-10-21.jsonl`.
 ## Phase maps
 
 `tools/phase-map-benchmark/run.sh [width] [height] [workers]` times each stage of `mapFromStructures` on a planted scan and prints
-a digest of every number returned, so two versions of the kit can be compared on one machine. Not measured on a Mac yet. In a Linux
+a digest of the numbers returned, so two versions of the kit can be compared on one machine. Not measured on a Mac yet. In a Linux
 container (x86, two cores, stand-ins for Accelerate and simd; it says nothing about the time on Apple Silicon) 64 x 64 positions
 with two candidates took 35.8 s before the template screen (`ACOMScreen`) and 8.3 s with it, equal digests. The `acom_match_scan` rows
 above and the Metal break-even below predate the screen, which only the CPU path uses.

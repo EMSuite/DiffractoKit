@@ -46,7 +46,9 @@ import DiffractoOrientation
     }
 
     /// Patterns of every kind a scan holds: a template as it is (its ties with itself turned by half a turn included), turned,
-    /// mirrored, with disks moved, missing and added, two overlapping, strays alone, and two disks.
+    /// mirrored, with disks moved, missing and added, two overlapping, strays alone, and two disks. Then the two kinds that test the
+    /// margin: evenly spaced disks on a ring, whose energy lies in harmonics the screen drops, and disks beyond the reach, where
+    /// every template scores 0 and the first one wins.
     static func patterns(_ lib: ACOMTemplateLibrary) -> [[ACOMPeak]] {
         var random = SystemlessRandom(state: 7)
         func pixels(_ t: Int, turn: Double, mirrored: Bool = false, jitter: Double = 0, kept: Double = 1) -> [ACOMPeak] {
@@ -70,11 +72,18 @@ import DiffractoOrientation
             out.append(pixels(t, turn: 0.1, jitter: 0.5) + pixels(u, turn: 1.3, jitter: 0.5))
             out.append(strays(2 + 3 * k))
         }
+        for radius in [0.3, 0.5, 0.7, 0.9] {
+            out.append((0..<64).map { i in
+                let a = 2 * .pi * Double(i) / 64, r = radius / scale
+                return ACOMPeak(x: origin + Float(r * cos(a)), y: origin + Float(r * sin(a)), intensity: 1)
+            })
+        }
+        out.append((0..<5).map { ACOMPeak(x: 9000, y: origin + Float($0), intensity: 1) })
         return out
     }
 
-    /// Mutations: `2 * screened.margin` replaced by 0 (a tie decided by the screen's rounding); the odd harmonics dropped with
-    /// the curved sphere; the mirrored pass left out of the screen.
+    /// Mutations, each seen to fail: `2 * screened.margin` replaced by 0; the odd harmonics dropped with the curved sphere; the
+    /// mirrored pass left out of the screen; `eligible` not asked for the highest screened score.
     @Test(arguments: libraries) func aScreenedMatchIsTheMatchOfEveryTemplate(_ l: Library) throws {
         let lib = try Self.generate(l)
         for refines in [false, true] {
@@ -93,7 +102,8 @@ import DiffractoOrientation
     }
 
     /// The matcher that computes every template picks what `result(scores:bins:mirrored:)` picks from every template's score, so
-    /// the comparison above is with the published rule: the winner, and the best template beyond the distinct angle.
+    /// the comparison above is with the published rule: the winner, and the best template beyond the distinct angle. Mutation, seen
+    /// to fail: the last of equal templates taken instead of the first.
     @Test func theUnscreenedMatchIsTheRuleOverEveryScore() throws {
         let lib = try Self.generate(Self.libraries[1])
         let full = try #require(ACOMMatcher(library: lib)).withoutScreening()
@@ -107,7 +117,8 @@ import DiffractoOrientation
     }
 
     /// Every template's screened score lies within the margin of the reference's, and the screen is worth having: with the
-    /// default settings, few templates of a pattern stay within two margins of the best.
+    /// default settings, few templates of a pattern stay within two margins of the best. Mutations, each seen to fail: the dropped
+    /// harmonics left out of the margin; their energy taken from the last template instead of the largest of all.
     @Test(arguments: libraries.dropLast()) func theBoundHoldsForEveryTemplate(_ l: Library) throws {
         let lib = try Self.generate(l)
         let matcher = try #require(ACOMMatcher(library: lib)), screen = try #require(ACOMScreen(library: lib))

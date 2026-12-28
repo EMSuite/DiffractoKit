@@ -109,7 +109,7 @@ guard let result else { fatalError("the run was cancelled") }
 let perPosition = 1000 / Double(width * height)
 print("scan \(width) x \(height), workers \(workers.map(String.init) ?? "all \(ProcessInfo.processInfo.activeProcessorCount)")")
 var last = 0.0
-for (name, fraction) in [("matrix orientations", 0.6), ("one per grain", 0.7), ("matrix disks removed", 0.75), ("free search", 0.95),
+for (name, fraction) in [("template libraries and matrix orientations", 0.6), ("one per grain", 0.7), ("matrix disks removed", 0.75), ("free search", 0.95),
                          ("relationships and variants", 1.0)] {
     let seconds = watch.seconds(at: fraction)
     print(String(format: "%8.2f s  %7.3f ms a position  ", seconds - last, (seconds - last) * perPosition) + name)
@@ -118,7 +118,13 @@ for (name, fraction) in [("matrix orientations", 0.6), ("one per grain", 0.7), (
 print(String(format: "%8.2f s  %7.3f ms a position  the whole call", last, last * perPosition))
 
 var digest = Digest()
+for match in result.matrixField.results {
+    digest.add(UInt64(bitPattern: Int64(match.templateIndex)))
+    digest.add(Double(match.score))
+    digest.add(Double(match.secondScore))
+}
 result.matrixOrientations.forEach { digest.add($0) }
+digest.add(UInt64(result.regularizedPositionCount))
 for (disks, removed) in zip(result.residual.scan, result.residual.removedCounts) {
     digest.add(UInt64(removed))
     for disk in disks { digest.add(disk.x); digest.add(disk.y) }
@@ -128,7 +134,10 @@ for verdict in result.classification.freeSearch + result.classification.verdicts
     digest.add(verdict.orientation)
     digest.add(verdict.score)
     digest.add(verdict.runnerUpScore)
+    digest.add(UInt64(verdict.matchedCount))
+    digest.add(UInt64(verdict.survivingCount))
 }
 for relationship in result.classification.relationships.joined() { digest.add(relationship.relation); digest.add(relationship.spreadRad) }
+result.classification.relationAnglesRad.forEach { digest.add($0) }
 print("\(result.map.count(of: .indexed)) positions indexed, relationships learned: \(result.classification.relationships.map(\.count))")
 print("digest \(String(digest.value, radix: 16))")

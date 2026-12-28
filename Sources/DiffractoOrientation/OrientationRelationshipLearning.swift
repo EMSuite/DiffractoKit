@@ -221,6 +221,7 @@ extension PhaseVectorMatcher {
     /// 2.0° and Thronsen dataset A falls to 98.24 %. Measured 2026-11-11: with 2 % the
     /// synthetic demo's relation stays at 0.04° from the planted one and Thronsen et al. dataset A classifies 98.3 to
     /// 98.4 %; with 0.5 % the demo drifts to 0.5° and Thronsen falls to 98.29 %; with no threshold the demo drifts to 2.4°.
+    /// The positions are dealt over all cores and summed in their order; the result does not depend on how many cores there are.
     ///
     /// - Parameters:
     ///   - positions: residual peaks and matrix orientation of the positions that taught the relation (at most
