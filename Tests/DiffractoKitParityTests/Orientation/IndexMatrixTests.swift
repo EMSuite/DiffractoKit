@@ -8,6 +8,7 @@
 //        cases) and 10 random orientations.
 //  Done when (the rule of PatternOrientationPlantedTests, docs/parity.md P45): wherever py4DSTEM's answer is within its 2°
 //  step of the truth, the kit's is too (the best, or a flagged alternative); no answer more than 2° off goes unflagged.
+//  The same patterns stretched by a known 3.5 and 7 % (docs/parity.md P62) come back through `index(…, stretchLimit:)`.
 //
 
 import DiffractoKitTestSupport
@@ -37,6 +38,16 @@ private enum IndexMatrix {
     }()
     static let phases = ["Au", "MgO", "Fe", "SrTiO3", "Mg", "Zr", "TiO2", "WS2"]
 
+    static func structure(_ phase: MatrixPhase) -> CrystalStructure {
+        let c = phase.cell
+        let cell = UnitCell(a: c[0], b: c[1], c: c[2], alphaDeg: c[3], betaDeg: c[4], gammaDeg: c[5])
+        let sites = zip(phase.z, phase.frac).map { AtomSite(z: $0.0, fractional: SIMD3($0.1[0], $0.1[1], $0.1[2])) }
+        return CrystalStructure.detectingSymmetry(cell: cell, sites: sites, conventional: false)
+    }
+    static func spots(_ p: MatrixCase) -> (spots: [SIMD2<Double>], intensities: [Double]) {
+        let xyI = stride(from: 0, to: p.spots.count, by: 3)
+        return (xyI.map { SIMD2(p.spots[$0], p.spots[$0 + 1]) }, xyI.map { p.spots[$0 + 2] })
+    }
     static func matrix(_ m: [Double]) -> simd_double3x3 {
         simd_double3x3(rows: [SIMD3(m[0], m[1], m[2]), SIMD3(m[3], m[4], m[5]), SIMD3(m[6], m[7], m[8])])
     }
@@ -57,11 +68,7 @@ struct IndexMatrixTests {
     @Test(arguments: IndexMatrix.phases)
     func rightWherePy4DSTEMIsRightAndNeverWrongUnflagged(_ name: String) throws {
         let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
-        let c = phase.cell
-        let cell = UnitCell(a: c[0], b: c[1], c: c[2], alphaDeg: c[3], betaDeg: c[4], gammaDeg: c[5])
-        let sites = zip(phase.z, phase.frac).map { AtomSite(z: $0.0, fractional: SIMD3($0.1[0], $0.1[1], $0.1[2])) }
-        let structure = CrystalStructure.detectingSymmetry(cell: cell, sites: sites, conventional: false)
-        let indexer = try PatternOrientation(structure: structure, volts: IndexMatrix.file.volts)
+        let indexer = try PatternOrientation(structure: IndexMatrix.structure(phase), volts: IndexMatrix.file.volts)
         let solver = indexer.solver
         let degree = Double.pi / 180, right = 2 * degree
         var errors: [Double] = []
@@ -69,8 +76,7 @@ struct IndexMatrixTests {
         for p in phase.cases {
             counts.cases += 1
             let truth = try CrystalOrientation(matrix: IndexMatrix.matrix(p.matrix))
-            let xyI = stride(from: 0, to: p.spots.count, by: 3)
-            let spots = xyI.map { SIMD2(p.spots[$0], p.spots[$0 + 1]) }, intensities = xyI.map { p.spots[$0 + 2] }
+            let (spots, intensities) = IndexMatrix.spots(p)
             let label = "\(name) \(p.zone.map { "\($0)" } ?? "random") tilt \(p.tilt ?? .nan)"
             guard let r = indexer.index(spots: spots, intensities: intensities) else {
                 Issue.record("\(label): no answer")
@@ -93,5 +99,60 @@ struct IndexMatrixTests {
         print("Index matrix \(name): \(counts.cases) cases, right \(counts.right) flagged \(counts.flagged), py4DSTEM right \(counts.py4DSTEMRight); median \(median)°, worst right \((errors.last ?? .nan) / degree)°")
         // the kit is right at least as often as py4DSTEM's 2° template match
         #expect(counts.right >= counts.py4DSTEMRight - counts.flagged)
+    }
+
+    /// Every fourth pattern of the matrix with 12 spots or more (two fix any stretch), stretched by a known ratio along an axis that turns from pattern to pattern: the orientation is among
+    /// the answers and the stretch is measured, where the plain call finds almost none; unstretched, the answer is the plain one.
+    /// The patterns of the other crystals, indexed as this one, show what the extra freedom costs.
+    @Test(arguments: IndexMatrix.phases)
+    func aKnownStretchComesBack(_ name: String) throws {
+        let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
+        let indexer = try PatternOrientation(structure: IndexMatrix.structure(phase), volts: IndexMatrix.file.volts)
+        let degree = Double.pi / 180, limit = 0.08
+        func isRight(_ r: PatternOrientationResult?, _ truth: CrystalOrientation) -> Bool {
+            guard let r else { return false }
+            return ([r.best] + r.alternatives).contains { indexer.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) <= 2 * degree }
+        }
+        let cases = stride(from: 0, to: phase.cases.count, by: 4).map { phase.cases[$0] }.filter { $0.spots.count >= 3 * 12 }
+        var lines: [String] = []
+        for ratio in [1.035, 1.07] {
+            var plain = 0, right = 0, ratioOff = 0.0
+            for (n, p) in cases.enumerated() {
+                let truth = try CrystalOrientation(matrix: IndexMatrix.matrix(p.matrix))
+                let stretch = PatternStretch(ratio: ratio, axisRad: (0.37 * Double(n)).truncatingRemainder(dividingBy: .pi))
+                let (spots, intensities) = IndexMatrix.spots(p)
+                let measured = spots.map { stretch.applying * $0 }
+                if isRight(indexer.index(spots: measured, intensities: intensities), truth) { plain += 1 }
+                let r = indexer.index(spots: measured, intensities: intensities, stretchLimit: limit)
+                if isRight(r, truth) { right += 1; ratioOff = max(ratioOff, abs((r?.stretch?.ratio ?? 1) - ratio)) } else if let r {
+                    // A wrong answer with a stretch is flagged; without one it stays under the solver's least agreement, so it reads as poor.
+                    let isPoor = r.stretch == nil && r.best.positions.agreement < indexer.solver.settings.minimumAgreement
+                    #expect(r.isFlagged() || isPoor, "\(name) \(p.zone.map { "\($0)" } ?? "random") at \(ratio): wrong and not flagged")
+                }
+            }
+            lines.append("\(ratio): right \(right) (plain \(plain)) of \(cases.count), ratio off \(ratioOff)")
+            #expect(right >= cases.count - 1, "\(name) at \(ratio): \(right) of \(cases.count)")
+            #expect(plain <= 1, "\(name) at \(ratio): the plain call has \(plain) right")
+            #expect(ratioOff <= 0.01, "\(name) at \(ratio): the stretch is off by \(ratioOff)")
+        }
+        for p in cases {
+            let (spots, intensities) = IndexMatrix.spots(p)
+            let plain = indexer.index(spots: spots, intensities: intensities)
+            #expect(indexer.index(spots: spots, intensities: intensities, stretchLimit: limit) == plain)
+        }
+        // Wrong crystals: an answer that explains most of the pattern (agreement 0.85 on 12 spots), before and after.
+        var wrong = (cases: 0, plain: 0, stretched: 0)
+        for other in IndexMatrix.file.phases where other.name != name {
+            for p in stride(from: 1, to: other.cases.count, by: 20).map({ other.cases[$0] }) {
+                let (spots, intensities) = IndexMatrix.spots(p)
+                func explains(_ r: PatternOrientationResult?) -> Bool { r.map { $0.best.positions.agreement >= 0.85 && $0.best.positions.matched >= 12 } ?? false }
+                wrong.cases += 1
+                if explains(indexer.index(spots: spots, intensities: intensities)) { wrong.plain += 1 }
+                if explains(indexer.index(spots: spots, intensities: intensities, stretchLimit: limit)) { wrong.stretched += 1 }
+            }
+        }
+        lines.append("other crystals: \(wrong.plain) explained, \(wrong.stretched) with a stretch, of \(wrong.cases)")
+        print("Index matrix stretched \(name): " + lines.joined(separator: "; "))
+        #expect(wrong.stretched - wrong.plain <= wrong.cases / 5)
     }
 }

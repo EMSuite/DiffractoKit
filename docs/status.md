@@ -78,7 +78,9 @@ Live:
   the look-alike tilts that agree as well returned beside the best.
 - The full orientation of one spot pattern (`PatternOrientation.index`): template matches and zone-axis solutions each
   refined on positions and intensities, the best agreement with the look-alikes that agree as well, and a flag when the
-  pattern cannot decide (an alternative, or a tilt the intensities fix poorly).
+  pattern cannot decide (an alternative, or a tilt the intensities fix poorly). A pattern the detector stretches by a few
+  percent (the projector's elliptical distortion) matches at no scale; `index(spots:intensities:stretchLimit:)` measures the
+  stretch on the spots, takes it out where that explains more, and returns it (`PatternStretch`).
 - The thickness from the profile across a two-beam CBED disc (`TwoBeamThickness`): the whole profile fitted by the
   two-beam intensity with the extinction distance inside a window about the phase's structure-factor value, the fringe
   line as the cross-check, and both thicknesses when two fit equally; profiles with fewer than two minima a side are

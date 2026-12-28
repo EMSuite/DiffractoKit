@@ -18,6 +18,9 @@
 //        stays within `spreadMargin` (0.005): a pattern of few spots fixes its tilt poorly. An answer with an alternative or
 //        a spread over 1° is flagged.
 //
+//        A pattern stretched by the detector (a few percent, the projector's elliptical distortion) matches at no scale:
+//        `index(spots:intensities:stretchLimit:)` measures the stretch on the spots and takes it out where that explains more.
+//
 //  No Python function does this; py4DSTEM's `match_single_pattern` is the template step alone (a 2° grid). The pins are
 //  py4DSTEM-planted patterns with py4DSTEM's own answer (docs/parity.md P45).
 //
@@ -66,6 +69,9 @@ public struct IndexedOrientation: Sendable, Equatable {
     /// How far (radians) from this tilt the agreement stays within the spread margin, on the tilt grid about it.
     public let tiltSpread: Double
     public let source: Source
+    /// The detector's stretch taken out of the spots for this orientation (`PatternOrientation.index(spots:intensities:stretchLimit:)`); nil for
+    /// the spots as measured. `positions` are those of the spots without it: on the detector a spot lies at `stretch.applying` times it.
+    public var stretch: PatternStretch? = nil
 }
 
 /// The answer for one pattern.
@@ -77,9 +83,12 @@ public struct PatternOrientationResult: Sendable, Equatable {
     public let alternatives: [IndexedOrientation]
     /// The zone-axis solver's own answer (verdict, ties, refusal) for the same spots.
     public let solution: ZoneAxisSolution
+    /// The stretch of `best`; an alternative can need another one (`IndexedOrientation.stretch`).
+    public var stretch: PatternStretch? { best.stretch }
 
     /// The answer is flagged: an alternative exists (the pattern cannot tell orientations apart), or the tilt is spread wider
-    /// than the limit (the intensities fix it poorly). On the planted sets no answer more than 2° off was unflagged.
+    /// than the limit (the intensities fix it poorly). On the planted sets no answer more than 2° off was unflagged
+    /// (P45, P59), and none with a stretch taken out (P62).
     public func isFlagged(tiltSpreadLimit: Double = PatternOrientation.Settings.defaultTiltSpreadLimit) -> Bool {
         !alternatives.isEmpty || !(best.tiltSpread <= tiltSpreadLimit)
     }
@@ -103,18 +112,29 @@ public struct PatternOrientation: Sendable {
         public var lookAlikeMargin: Double
         /// The tilt spread counts the tilts whose agreement is within this of the orientation's own. Default 0.005.
         public var spreadMargin: Double
+        /// `index(spots:intensities:stretchLimit:)` looks for a stretch when the spots as measured agree less than this. Default 0.95.
+        public var stretchBelow: Double
+        /// ... and takes it when the agreement rises by at least this. Default 0.1.
+        public var stretchGain: Double
+        /// A zone axis that fits under another stretch is an alternative when its intensity agreement is within this of the best. Default 0.05:
+        /// the positions leave the choice open and measured intensities differ from the kinematic ones by more than the tilt's margin.
+        public var stretchMargin: Double
         /// `PatternOrientationResult.isFlagged`'s default limit on the tilt spread: 1°.
         public static let defaultTiltSpreadLimit = 1 * Double.pi / 180
 
         public init(templateMatches: Int = 5, solverCandidates: Int = 5, tilt: ZoneAxisSolver.TiltSettings = .init(),
                     templates: ACOMTemplateSettings = ACOMTemplateSettings(sgWidth: 0.02 * 2.0.squareRoot()),
-                    lookAlikeMargin: Double = 0.05, spreadMargin: Double = 0.005) {
+                    lookAlikeMargin: Double = 0.05, spreadMargin: Double = 0.005, stretchBelow: Double = 0.95, stretchGain: Double = 0.1,
+                    stretchMargin: Double = 0.05) {
             self.templateMatches = templateMatches
             self.solverCandidates = solverCandidates
             self.tilt = tilt
             self.templates = templates
             self.lookAlikeMargin = lookAlikeMargin
             self.spreadMargin = spreadMargin
+            self.stretchBelow = stretchBelow
+            self.stretchGain = stretchGain
+            self.stretchMargin = stretchMargin
         }
     }
 
@@ -134,8 +154,9 @@ public struct PatternOrientation: Sendable {
             throw .invalidSettings("templateMatches and solverCandidates must be non-negative, one of them positive")
         }
         guard settings.tilt.isValid, settings.lookAlikeMargin.isFinite, settings.lookAlikeMargin >= 0,
-              settings.spreadMargin.isFinite, settings.spreadMargin >= 0 else {
-            throw .invalidSettings("tilt settings, lookAlikeMargin and spreadMargin must be finite and in range")
+              settings.spreadMargin.isFinite, settings.spreadMargin >= 0, settings.stretchBelow.isFinite, settings.stretchGain.isFinite,
+              settings.stretchGain >= 0, settings.stretchMargin.isFinite, settings.stretchMargin >= 0 else {
+            throw .invalidSettings("tilt settings, lookAlikeMargin, spreadMargin, stretchBelow, stretchGain and stretchMargin must be finite and in range")
         }
         // the solver's reflections reach past the longest spot at the largest scale it fits
         do { solver = try ZoneAxisSolver(structure: structure, volts: volts, kMax: kMax + 0.1, settings: solverSettings) }
@@ -208,6 +229,59 @@ public struct PatternOrientation: Sendable {
         return PatternOrientationResult(best: best, alternatives: alternatives, solution: solution)
     }
 
+    /// `index(spots:intensities:)`, with a stretch of the pattern by the detector (its elliptical distortion) of at most `stretchLimit` (0.08: 8 %,
+    /// at most 20 %) measured on the spots and taken out where that explains the pattern much better. The spots as measured stand when they already
+    /// agree (F_β ≥ `Settings.stretchBelow`); a stretch replaces them only when it explains more spots, at an agreement at least
+    /// `Settings.stretchGain` higher and no lower than the solver's `minimumAgreement`. The stretches under which different zone axes explain
+    /// the positions about equally are compared on the intensities, and those that agree as well are `alternatives`, each with its own stretch.
+    ///
+    /// The scale (Å⁻¹ per pixel) must be right within the solver's scale window first. A stretch is one more freedom: it can bring a zone
+    /// axis or a crystal with a nearly equal plane lattice onto the pattern, and more spots of the same plane do not rule that out
+    /// (docs/parity.md P62). Show it with the answer.
+    public func index(spots: [SIMD2<Double>], intensities: [Double], stretchLimit: Double) -> PatternOrientationResult? {
+        guard let plain = index(spots: spots, intensities: intensities) else { return stretched(spots, intensities, limit: stretchLimit, over: nil) }
+        guard plain.best.positions.agreement < settings.stretchBelow else { return plain }
+        return stretched(spots, intensities, limit: stretchLimit, over: plain) ?? plain
+    }
+
+    /// The answer with a stretch taken out, nil when none beats `plain` by the rules above.
+    private func stretched(_ spots: [SIMD2<Double>], _ intensities: [Double], limit: Double, over plain: PatternOrientationResult?) -> PatternOrientationResult? {
+        guard spots.count == intensities.count else { return nil }
+        let kept = spots.indices.filter { intensities[$0].isFinite && spots[$0].x.isFinite && spots[$0].y.isFinite && simd_length(spots[$0]) > 0 }
+        let q = kept.map { spots[$0] }, intensity = kept.map { max(intensities[$0], 0) }
+        let floor = max((plain?.best.positions.agreement ?? 0) + settings.stretchGain, solver.settings.minimumAgreement)
+        func isBetter(_ r: IndexedOrientation) -> Bool {
+            r.positions.agreement >= floor && r.positions.matched > (plain?.best.positions.matched ?? 0)
+        }
+        // Each zone and its half turn on the intensities, the best first; equal ones keep the order of the positions' agreement.
+        let refined = solver.stretchedZones(of: q, limit: limit).flatMap { zone in
+            let undo = zone.stretch.removing
+            return refine(zone.orientation, scale: zone.scale, source: .solver(0), q: q.map { undo * $0 }, intensity: intensity)
+                .map { with(zone.stretch, $0) }.filter(isBetter)
+        }.enumerated().sorted { a, b in
+            a.element.agreement != b.element.agreement ? a.element.agreement > b.element.agreement : a.offset < b.offset
+        }.map(\.element)
+        guard let stretch = refined.first?.stretch else { return nil }
+        // The winner's stretch once through every step, for the starts and look-alikes the zone alone does not have.
+        let undo = stretch.removing
+        guard let round = index(spots: q.map { undo * $0 }, intensities: intensity), isBetter(round.best) else { return nil }
+        let best = with(stretch, round.best)
+        var alternatives = round.alternatives.map { with(stretch, $0) }
+        for r in refined where r.agreement >= best.agreement - settings.stretchMargin {
+            if ([best] + alternatives).allSatisfy({ solver.angle(between: $0.orientation, and: r.orientation, includingHalfTurn: false) > Double.pi / 180 }),
+               let own = r.stretch?.removing {
+                alternatives.append(withSpread(r, q: q.map { own * $0 }, intensity: intensity))
+            }
+        }
+        return PatternOrientationResult(best: best, alternatives: alternatives, solution: round.solution)
+    }
+
+    private func with(_ stretch: PatternStretch, _ r: IndexedOrientation) -> IndexedOrientation {
+        var out = r
+        out.stretch = stretch
+        return out
+    }
+
     // MARK: - steps
 
     /// One start and its half turn about the beam, each: positions fitted, tilt refined, positions fitted again (kept when C
@@ -240,7 +314,7 @@ public struct PatternOrientation: Sendable {
         return IndexedOrientation(orientation: r.orientation, scale: r.scale, agreement: r.agreement, positions: r.positions,
                            tiltSpread: solver.tiltSpread(of: r.orientation, scale: r.scale, spots: q, intensities: intensity,
                                                          settings: tilt),
-                           source: r.source)
+                           source: r.source, stretch: r.stretch)
     }
 
     /// The winner turned half about each candidate mirror line of the pattern (along and across its 8 innermost spots), kept
