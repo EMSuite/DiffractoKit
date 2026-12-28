@@ -8,9 +8,9 @@
 //  harmonics hold next to nothing; with the flat excitation model every template is π-periodic, so the odd harmonics hold
 //  nothing either. The screen keeps the harmonics that hold something and gets both passes from one short inverse FFT.
 //
-//  The bound. Images have unit norm (the pattern's is checked; a template misses it only when its weights are near Float32's
-//  smallest numbers, which touches `roundoff` alone and stayed far inside it when tried), so a score is a sum whose absolute
-//  terms add up to at most 1 (Cauchy-Schwarz, Parseval).
+//  The bound. Images have unit norm, so a score is a sum whose absolute terms add up to at most 1 (Cauchy-Schwarz, Parseval).
+//  The pattern's norm is checked. A template misses it only when it holds no spot (it scores 0), or when its weights are near
+//  Float32's smallest numbers, which touches `roundoff` alone and stayed far inside it when tried.
 //  The screened score of a template therefore differs from the reference's by at most
 //    - what the dropped harmonics could add: over the dropped k, |E_k| times the largest |T_k| of any template, and
 //    - the rounding of the two computations in Float32, `roundoff`.

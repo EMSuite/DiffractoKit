@@ -75,7 +75,7 @@ func plantedScan(aluminum: CrystalStructure, precipitate: CrystalStructure) thro
 /// When each fraction was reported, in seconds from the start.
 final class Stopwatch: @unchecked Sendable {
     private let lock = NSLock()
-    private let start = DispatchTime.now().uptimeNanoseconds
+    let start = DispatchTime.now().uptimeNanoseconds
     private var reports: [(fraction: Double, seconds: Double)] = []
     func report(_ fraction: Double) {
         let seconds = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e9
@@ -106,12 +106,13 @@ let result = try PhaseVectorMatcher.mapFromStructures(
     progress: { watch.report($0) })
 guard let result else { fatalError("the run was cancelled") }
 
+let finished = Double(DispatchTime.now().uptimeNanoseconds - watch.start) / 1e9
 let perPosition = 1000 / Double(width * height)
 print("scan \(width) x \(height), workers \(workers.map(String.init) ?? "all \(ProcessInfo.processInfo.activeProcessorCount)")")
 var last = 0.0
 for (name, fraction) in [("template libraries and matrix orientations", 0.6), ("one per grain", 0.7), ("matrix disks removed", 0.75), ("free search", 0.95),
-                         ("relationships and variants", 1.0)] {
-    let seconds = watch.seconds(at: fraction)
+                         ("relationships and variants", 1.0), ("map put together", nil)] as [(String, Double?)] {
+    let seconds = fraction.map(watch.seconds(at:)) ?? finished
     print(String(format: "%8.2f s  %7.3f ms a position  ", seconds - last, (seconds - last) * perPosition) + name)
     last = seconds
 }
@@ -130,7 +131,9 @@ for (disks, removed) in zip(result.residual.scan, result.residual.removedCounts)
     for disk in disks { digest.add(disk.x); digest.add(disk.y) }
 }
 for verdict in result.classification.freeSearch + result.classification.verdicts {
+    digest.add(UInt64(verdict.verdict.rawValue))
     digest.add(UInt64(bitPattern: Int64(verdict.phaseIndex)))
+    digest.add(UInt64(bitPattern: Int64(verdict.runnerUpPhaseIndex)))
     digest.add(verdict.orientation)
     digest.add(verdict.score)
     digest.add(verdict.runnerUpScore)

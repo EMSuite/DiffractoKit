@@ -46,9 +46,7 @@ import DiffractoOrientation
     }
 
     /// Patterns of every kind a scan holds: a template as it is (its ties with itself turned by half a turn included), turned,
-    /// mirrored, with disks moved, missing and added, two overlapping, strays alone, and two disks. Then the two kinds that test the
-    /// margin: evenly spaced disks on a ring, whose energy lies in harmonics the screen drops, and disks beyond the reach, where
-    /// every template scores 0 and the first one wins.
+    /// mirrored, with disks moved, missing and added, two overlapping, strays alone, and two disks.
     static func patterns(_ lib: ACOMTemplateLibrary) -> [[ACOMPeak]] {
         var random = SystemlessRandom(state: 7)
         func pixels(_ t: Int, turn: Double, mirrored: Bool = false, jitter: Double = 0, kept: Double = 1) -> [ACOMPeak] {
@@ -72,11 +70,20 @@ import DiffractoOrientation
             out.append(pixels(t, turn: 0.1, jitter: 0.5) + pixels(u, turn: 1.3, jitter: 0.5))
             out.append(strays(2 + 3 * k))
         }
+        return out
+    }
+
+    /// Patterns no specimen gives, for the corners: evenly spaced disks on a ring, whose energy lies in harmonics the screen drops
+    /// (they test the margin), and disks beyond the reach, where every template scores 0 and the first one wins.
+    static func corners() -> [[ACOMPeak]] {
+        var out: [[ACOMPeak]] = []
         for radius in [0.3, 0.5, 0.7, 0.9] {
-            out.append((0..<64).map { i in
-                let a = 2 * .pi * Double(i) / 64, r = radius / scale
-                return ACOMPeak(x: origin + Float(r * cos(a)), y: origin + Float(r * sin(a)), intensity: 1)
-            })
+            var ring: [ACOMPeak] = []
+            for i in 0..<64 {
+                let a = 2 * Double.pi * Double(i) / 64, r = radius / scale
+                ring.append(ACOMPeak(x: origin + Float(r * cos(a)), y: origin + Float(r * sin(a)), intensity: 1))
+            }
+            out.append(ring)
         }
         out.append((0..<5).map { ACOMPeak(x: 9000, y: origin + Float($0), intensity: 1) })
         return out
@@ -88,7 +95,7 @@ import DiffractoOrientation
         let lib = try Self.generate(l)
         for refines in [false, true] {
             let screened = try #require(ACOMMatcher(library: lib, refinesInPlaneAngle: refines)), full = screened.withoutScreening()
-            for (k, peaks) in Self.patterns(lib).enumerated() {
+            for (k, peaks) in (Self.patterns(lib) + Self.corners()).enumerated() {
                 let o = Self.origin, q = Self.scale
                 #expect(screened.match(peaks: peaks, originX: o, originY: o, invAngstromPerPixel: q)
                     == full.match(peaks: peaks, originX: o, originY: o, invAngstromPerPixel: q), "pattern \(k)")
@@ -107,7 +114,7 @@ import DiffractoOrientation
     @Test func theUnscreenedMatchIsTheRuleOverEveryScore() throws {
         let lib = try Self.generate(Self.libraries[1])
         let full = try #require(ACOMMatcher(library: lib)).withoutScreening()
-        for peaks in Self.patterns(lib) {
+        for peaks in Self.patterns(lib) + Self.corners() {
             let scores = full.templateScores(peaks: peaks, originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.scale)
             let match = full.match(peaks: peaks, originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.scale)
             let zeros = [UInt32](repeating: 0, count: lib.count), forward = [Bool](repeating: false, count: lib.count)
@@ -117,19 +124,21 @@ import DiffractoOrientation
     }
 
     /// Every template's screened score lies within the margin of the reference's, and the screen is worth having: with the
-    /// default settings, few templates of a pattern stay within two margins of the best. Mutations, each seen to fail: the dropped
-    /// harmonics left out of the margin; their energy taken from the last template instead of the largest of all.
+    /// default settings, few templates of a usual pattern stay within two margins of the best. Mutations, each seen to fail: the
+    /// dropped harmonics left out of the margin; their energy taken from the last template instead of the largest of all.
     @Test(arguments: libraries.dropLast()) func theBoundHoldsForEveryTemplate(_ l: Library) throws {
         let lib = try Self.generate(l)
         let matcher = try #require(ACOMMatcher(library: lib)), screen = try #require(ACOMScreen(library: lib))
         var left = 0, all = 0
-        for peaks in Self.patterns(lib) {
+        let usual = Self.patterns(lib)
+        for (k, peaks) in (usual + Self.corners()).enumerated() {
             let spectra = try #require(matcher.experimentalFFT(peaks: peaks, originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.scale))
             guard let screened = screen.scores(experimentalRe: spectra.re, experimentalIm: spectra.im) else { continue }
             let reference = matcher.templateScores(peaks: peaks, originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.scale)
             #expect(screened.values.count == reference.count)
             let worst = zip(screened.values, reference).map { abs($0 - $1) }.max() ?? 0
             #expect(worst <= screened.margin, "\(worst) against \(screened.margin)")
+            guard k < usual.count else { continue }
             let highest = try #require(screened.values.max())
             left += screened.values.count { $0 >= highest - 2 * screened.margin }
             all += reference.count
