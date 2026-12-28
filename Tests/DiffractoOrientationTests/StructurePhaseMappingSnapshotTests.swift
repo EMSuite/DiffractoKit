@@ -28,6 +28,10 @@ import DiffractoOrientation
             originX: Base.origin, originY: Base.origin, invAngstromPerPixel: Base.q, positions: positions))
     }
 
+    /// The planted scan, and its run with the one candidate that is there: made once for the tests that only read it.
+    static let planted = Result { try Base.planted().scan }
+    static let single = Result { try run(planted.get(), candidates: [beta]) }
+
     /// The snapshot as it comes back from a file: the header through JSON, the columns as they are.
     static func stored(_ snapshot: StructurePhaseMapping.Snapshot) throws -> StructurePhaseMapping.Snapshot {
         let json = try JSONEncoder().encode(snapshot.header)
@@ -69,7 +73,7 @@ import DiffractoOrientation
 
     /// Two candidates, the second the one that is there, over the whole scan.
     @Test func aStoredRunComesBackAsTheRun() throws {
-        let scan = try Base.planted().scan
+        let scan = try Self.planted.get()
         let run = try Self.run(scan, candidates: [Self.copper, Self.beta])
         let back = try StructurePhaseMapping(snapshot: Self.stored(run.snapshot), matrix: Self.matrix, candidates: [Self.copper, Self.beta])
         Self.expectSame(run, back, scan: scan)
@@ -81,7 +85,7 @@ import DiffractoOrientation
     @Test func aStoredRunKeepsItsDistortionAndItsRegion() throws {
         let stretch = MatrixSpotDistortionTests.stretch(ratio: 1.05, axisDeg: 166.3, scale: 1)
         let centre = SIMD2(Double(Base.origin), Double(Base.origin))
-        let scan = try Base.planted().scan.map { peaks in
+        let scan = try Self.planted.get().map { peaks in
             peaks.map { p -> SIMD2<Double> in
                 let q = centre + stretch * (p - centre)
                 return SIMD2(Double(Float(q.x)), Double(Float(q.y)))
@@ -98,7 +102,7 @@ import DiffractoOrientation
     /// A stored run is never read as another: another structure, a missing candidate, a later schema, a reflection list that
     /// is no longer computed alike, a column that is missing, too short, of another type, or out of range.
     @Test func aRunThatCannotBeRebuiltIsRefusedByName() throws {
-        let run = try Self.run(try Base.planted().scan, candidates: [Self.beta])
+        let run = try Self.single.get()
         let good = run.snapshot
         func refusal(_ matrix: StructurePhase = Self.matrix, _ candidates: [StructurePhase] = [Self.beta],
                      _ change: (inout StructurePhaseMapping.Snapshot) -> Void = { _ in }) -> StructurePhaseMapping.Snapshot.RestoreError? {
@@ -133,22 +137,6 @@ import DiffractoOrientation
             $0.columns["verdict.orientation"] = .float64([])
         } == .malformed("verdict.orientation is missing at position \(indexed)"))
 
-        // An array that was made and never filled, or filled with nothing that is a number. Mutations: the check of the matrices, or
-        // the one of the reasons, taken out.
-        for name in ["matrix.orientation", "verdict.orientation", "free_search.orientation", "relationship.relation", "relationship.variant"] {
-            let count = try #require(good.columns[name]).count
-            #expect(count > 0)
-            for value in [0, Double.nan] {
-                #expect(refusal { $0.columns[name] = .float64([Double](repeating: value, count: count)) }
-                    == .malformed("\(name) holds a matrix that is no rotation"))
-            }
-        }
-        let first = StructurePhaseMapping.Snapshot.RestoreError.malformed("no_phase_reason does not go with the verdict at position 0")
-        #expect(refusal { $0.columns["was_run"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count)) } == first)
-        #expect(refusal { $0.columns["no_phase_reason"] = .uint8([UInt8](repeating: 255, count: run.wasRun.count)) } != nil)
-        #expect(refusal { $0.columns["no_phase_reason"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count)) } != nil)
-        #expect(refusal { $0.columns["verdict.verdict"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count)) } != nil)
-
         // A run without a fitted distortion says so; a header that says nothing has lost it.
         let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(good.header)) as? [String: Any])
         #expect(json["matrixDistortion"] is NSNull)
@@ -158,13 +146,45 @@ import DiffractoOrientation
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: data) }
     }
 
+    /// What could not be a run is refused, on the pinned run: arrays that were made and never filled, numbers that are none, a mirrored
+    /// crystal, doubles that went through single precision, and a position that says two things. Mutations: each check taken out.
+    @Test func whatNoRunHoldsIsRefused() throws {
+        let header = try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(Self.header1.utf8))
+        func refusal(_ name: String, _ column: StructurePhaseMapping.Snapshot.Column) -> StructurePhaseMapping.Snapshot.RestoreError? {
+            let snapshot = StructurePhaseMapping.Snapshot(header: header, columns: Self.columns1.merging([name: column]) { $1 })
+            do { _ = try StructurePhaseMapping(snapshot: snapshot, matrix: Self.matrix, candidates: [Self.copper, Self.beta]) } catch { return error }
+            return nil
+        }
+        for name in ["matrix.orientation", "verdict.orientation", "free_search.orientation", "relationship.relation", "relationship.variant"] {
+            guard case .float64(let good)? = Self.columns1[name] else { Issue.record("\(name)"); continue }
+            #expect(refusal(name, .float64(good)) == nil)
+            let mirrored = good.enumerated().map { $0 % 9 < 3 ? -$1 : $1 }
+            for bad in [good.map { _ in 0 }, good.map { _ in Double.nan }, mirrored] {
+                #expect(refusal(name, .float64(bad)) == .malformed("\(name) holds a matrix that is no rotation"))
+            }
+        }
+        for (name, column) in Self.columns1 where name != "residual.position" {
+            guard case .float64(let good) = column else { continue }
+            #expect(refusal(name, .float32(good.map(Float.init))) == .malformed("the type of \(name)"))
+        }
+        let apart = StructurePhaseMapping.Snapshot.RestoreError.malformed("the verdict and the reason at position 1 do not go together")
+        #expect(refusal("no_phase_reason", .uint8([1, 2, 0, 255])) == apart)
+        #expect(refusal("no_phase_reason", .uint8([1, 255, 255, 255])) != nil)
+        // Position 3 was not run.
+        let ghost = StructurePhaseMapping.Snapshot.RestoreError.malformed("position 3 was not run and has a result")
+        #expect(refusal("no_phase_reason", .uint8([1, 255, 0, 0])) == ghost)
+        #expect(refusal("verdict.verdict", .uint8([0, 1, 2, 2])) == ghost)
+        #expect(refusal("free_search.verdict", .uint8([2, 1, 1, 2])) == ghost)
+        #expect(refusal("matrix.orientation_present", .uint8([1, 0, 0, 1])) == ghost)
+        #expect(refusal("residual.count", .int32([1, 1, 0, 1])) == ghost)
+        #expect(refusal("residual.removed", .int32([8, 9, 10, 11])) == ghost)
+    }
+
     /// The names of the columns are names in an HDF5 group, and a header of a later kit, whose fields this kit does not know,
     /// is refused as later and not as damaged.
     @Test func theStoredFormIsReadableAcrossVersions() throws {
-        let run = try Self.run(try Base.planted().scan, candidates: [Self.beta])
-        let snapshot = run.snapshot
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_.")
-        #expect(snapshot.columns.keys.allSatisfy { $0.allSatisfy(allowed.contains) })
+        #expect(Self.columns1.keys.allSatisfy { $0.allSatisfy(allowed.contains) })
         #expect { try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(#"{"schemaVersion": 2}"#.utf8)) } throws: {
             $0 as? StructurePhaseMapping.Snapshot.RestoreError == .newerSchema(2)
         }
@@ -178,17 +198,18 @@ import DiffractoOrientation
     /// Mutations: a column or a JSON key renamed, a setting not read, two columns or two settings swapped in writer and reader, the
     /// raw values of two verdicts or two reasons swapped, the matrices stored row by row, the Euler angles in another order.
     static let header1 = #"""
-        {"schemaVersion": 1, "width": 4, "height": 1, "phaseNames": ["Al", "beta''"],
+        {"schemaVersion": 1, "width": 4, "height": 1, "phaseNames": ["Al", "Cu", "beta''"],
          "structureFingerprints": ["9d87e887dad054754984b9c651d6343077fba3219ecb764ee49c39d7b84280e5",
+                                   "37b379acd011daaa6d8728e89cfbf247c6da67e95f1614bb24fb43555fc531b1",
                                    "bd6db934091b36c3c618848dd048632adfb2c242706cf37354c865ddee52b8eb"],
-         "fingerprintVersion": 2, "reflectionCounts": [26, 342], "excitationSlabsInvAngstrom": [0.04],
+         "fingerprintVersion": 2, "reflectionCounts": [26, 14, 342], "excitationSlabsInvAngstrom": [0.05, 0.04],
          "settings": {"reachInvAngstrom": 0.75, "maximumVectorInvAngstrom": 0.7, "matrixToleranceInvAngstrom": 0.021,
                       "pairRadiusInvAngstrom": 0.022, "residualCutoffInvAngstrom": 0.06, "directBeamRadiusInvAngstrom": 0.14,
                       "neighbourhoodRadius": 3, "usesNeighbourSupport": false, "minimumPositions": 11, "usesFittedMatrixDistortion": true},
          "originX": 63.5, "originY": 62.25, "invAngstromPerPixel": 0.012, "regularizedPositionCount": 3,
          "matrixDistortion": {"affine": [1.01, 0.002, -0.003, 0.99], "pairCount": 77, "residualInvAngstrom": 0.004,
                               "residualWithoutStretchInvAngstrom": 0.009},
-         "relationshipCounts": [1]}
+         "relationshipCounts": [1, 2]}
         """#
 
     /// The nine numbers of a rotation, column by column, from a quaternion of whole numbers: no two of them alike.
@@ -205,34 +226,36 @@ import DiffractoOrientation
 
     static let columns1: [String: StructurePhaseMapping.Snapshot.Column] = [
         "was_run": .uint8([1, 1, 1, 0]), "no_phase_reason": .uint8([1, 255, 0, 255]),
-        "matrix.template": .int32([3, 4, 5, 6]), "matrix.euler": .float32([0.5, 0.25, 0.125, 1.5, 1.25, 1.125, 2.5, 2.25, 2.125, 3.5, 3.25, 3.125]),
-        "matrix.in_plane_angle": .float32([0.0625, 0.1875, 0.3125, 0.4375]), "matrix.score": .float32([0.875, 0.75, 0.625, 0.5]),
-        "matrix.second_score": .float32([0.8125, 0.6875, 0.5625, 0.25]), "matrix.phase_id": .int32([0, 1, 2, 3]),
-        "matrix.symmetry_disorientation": .float32([0.03125, 0.09375, 0.15625, 0.21875]), "matrix.mirrored": .uint8([0, 1, 0, 1]),
+        "matrix.template": .int32([3, 4, 5, -1]), "matrix.euler": .float32([0.5, 0.25, 0.125, 1.5, 1.25, 1.125, 2.5, 2.25, 2.125, 0, 0, 0]),
+        "matrix.in_plane_angle": .float32([0.0625, 0.1875, 0.3125, 0]), "matrix.score": .float32([0.875, 0.75, 0.625, 0]),
+        "matrix.second_score": .float32([0.8125, 0.6875, 0.5625, 0]), "matrix.phase_id": .int32([0, 1, 2, -1]),
+        "matrix.symmetry_disorientation": .float32([0.03125, 0.09375, 0.15625, 0]), "matrix.mirrored": .uint8([0, 1, 1, 0]),
         "matrix.orientation_present": .uint8([1, 1, 0, 0]), "matrix.orientation": .float64(nine(10) + nine(11)),
         "residual.count": .int32([1, 2, 0, 0]), "residual.position": .float32([1, 2, 3, 4, 5, 6]),
-        "residual.removed": .int32([8, 9, 10, 11]), "residual.in_plane_correction": .float64([0.001, 0.002, 0.003, 0.004]),
-        "verdict.verdict": .uint8([0, 1, 2, 3]), "verdict.phase": .int32([-1, 0, -1, -1]), "verdict.score": .float64([0.1, 0.2, 0.3, 0.4]),
+        "residual.removed": .int32([8, 9, 10, 0]), "residual.in_plane_correction": .float64([0.001, 0.002, 0.003, 0]),
+        "verdict.verdict": .uint8([0, 1, 2, 3]), "verdict.phase": .int32([-1, 1, -1, -1]), "verdict.score": .float64([0.1, 0.2, 0.3, 0.4]),
         "verdict.matched": .int32([0, 12, 1, 2]), "verdict.surviving": .int32([1, 13, 2, 3]),
         "verdict.template_score": .float32([0, 0.375, 0.5, 0.625]), "verdict.orientations_tried": .int32([24, 25, 26, 27]),
-        "verdict.required_matches": .int32([5, 6, 7, 8]), "verdict.runner_up_phase": .int32([-1, 0, 0, 0]),
+        "verdict.required_matches": .int32([5, 6, 7, 8]), "verdict.runner_up_phase": .int32([-1, 0, 1, 0]),
         "verdict.runner_up_score": .float64([0.31, 0.41, 0.51, 0.61]), "verdict.orientation_present": .uint8([0, 1, 0, 0]),
         "verdict.orientation": .float64(nine(20)),
-        "free_search.verdict": .uint8([2, 1, 1, 3]), "free_search.phase": .int32([-1, 0, 0, -1]), "free_search.score": .float64([0.5, 0.6, 0.7, 0.8]),
+        "free_search.verdict": .uint8([2, 1, 1, 3]), "free_search.phase": .int32([-1, 0, 1, -1]), "free_search.score": .float64([0.5, 0.6, 0.7, 0.8]),
         "free_search.matched": .int32([2, 14, 15, 3]), "free_search.surviving": .int32([3, 16, 17, 4]),
         "free_search.template_score": .float32([0.4375, 0.6875, 0.75, 0.875]), "free_search.orientations_tried": .int32([28, 29, 30, 31]),
         "free_search.required_matches": .int32([9, 10, 11, 12]), "free_search.runner_up_phase": .int32([0, -1, 0, -1]),
         "free_search.runner_up_score": .float64([0.71, 0.81, 0.91, 1.01]), "free_search.orientation_present": .uint8([0, 1, 1, 0]),
         "free_search.orientation": .float64(nine(30) + nine(31)),
         "relation_angle": .float64([0.01, 0.02, 0.03, 0.04]), "neighbour_supported": .uint8([0, 0, 1, 0]),
-        "relationship.relation": .float64(nine(40)), "relationship.positions": .int32([36]), "relationship.spread": .float64([0.005]),
-        "relationship.variant_count": .int32([2]), "relationship.variant": .float64(nine(50) + nine(60)),
+        "relationship.relation": .float64(nine(40) + nine(41) + nine(42)), "relationship.positions": .int32([36, 37, 38]),
+        "relationship.spread": .float64([0.005, 0.006, 0.007]),
+        "relationship.variant_count": .int32([2, 1, 3]),
+        "relationship.variant": .float64(nine(50) + nine(51) + nine(60) + nine(70) + nine(71) + nine(72)),
     ]
 
     @Test func theStoredFormIsPinned() throws {
         let header = try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(Self.header1.utf8))
         let stored = StructurePhaseMapping.Snapshot(header: header, columns: Self.columns1)
-        let run = try StructurePhaseMapping(snapshot: stored, matrix: Self.matrix, candidates: [Self.beta])
+        let run = try StructurePhaseMapping(snapshot: stored, matrix: Self.matrix, candidates: [Self.copper, Self.beta])
 
         // The header, read as written.
         var settings = StructurePhaseMappingSettings(reachInvAngstrom: 0.75)
@@ -253,7 +276,7 @@ import DiffractoOrientation
         settings.usesFittedMatrixDistortion = false
         #expect(try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(flags.utf8)).settings == settings)
         #expect(header.originX == 63.5 && header.originY == 62.25 && header.invAngstromPerPixel == 0.012)
-        #expect(run.map.width == 4 && run.map.height == 1 && run.map.phaseNames == ["Al", "beta''"] && run.regularizedPositionCount == 3)
+        #expect(run.map.width == 4 && run.map.height == 1 && run.map.phaseNames == ["Al", "Cu", "beta''"] && run.regularizedPositionCount == 3)
         let distortion = try #require(run.matrixDistortion)
         #expect(distortion.affine.columns.0 == SIMD2(1.01, 0.002) && distortion.affine.columns.1 == SIMD2(-0.003, 0.99) && distortion.pairCount == 77)
         #expect(distortion.residualInvAngstrom == 0.004 && distortion.residualWithoutStretchInvAngstrom == 0.009)
@@ -262,25 +285,25 @@ import DiffractoOrientation
         #expect(run.wasRun == [true, true, true, false])
         #expect(run.noPhaseReasons == [.matrixRemovalLeftTooFew, nil, .tooFewDisks, nil])
         let matches = run.matrixField.results
-        #expect(matches.map(\.templateIndex) == [3, 4, 5, 6] && matches.map(\.phaseID) == [0, 1, 2, 3])
-        #expect(matches.map(\.euler.phi1) == [0.5, 1.5, 2.5, 3.5] && matches.map(\.euler.Phi) == [0.25, 1.25, 2.25, 3.25])
-        #expect(matches.map(\.euler.phi2) == [0.125, 1.125, 2.125, 3.125] && matches.map(\.inPlaneAngle) == [0.0625, 0.1875, 0.3125, 0.4375])
-        #expect(matches.map(\.score) == [0.875, 0.75, 0.625, 0.5] && matches.map(\.secondScore) == [0.8125, 0.6875, 0.5625, 0.25])
-        #expect(matches.map(\.symmetryDisorientationRad) == [0.03125, 0.09375, 0.15625, 0.21875])
-        #expect(matches.map(\.mirrored) == [false, true, false, true])
+        #expect(matches.map(\.templateIndex) == [3, 4, 5, -1] && matches.map(\.phaseID) == [0, 1, 2, -1])
+        #expect(matches.map(\.euler.phi1) == [0.5, 1.5, 2.5, 0] && matches.map(\.euler.Phi) == [0.25, 1.25, 2.25, 0])
+        #expect(matches.map(\.euler.phi2) == [0.125, 1.125, 2.125, 0] && matches.map(\.inPlaneAngle) == [0.0625, 0.1875, 0.3125, 0])
+        #expect(matches.map(\.score) == [0.875, 0.75, 0.625, 0] && matches.map(\.secondScore) == [0.8125, 0.6875, 0.5625, 0])
+        #expect(matches.map(\.symmetryDisorientationRad) == [0.03125, 0.09375, 0.15625, 0])
+        #expect(matches.map(\.mirrored) == [false, true, true, false])
         #expect(run.matrixField.orientations == [Self.columnwise(10), Self.columnwise(11), nil, nil])
-        #expect(run.residual.scan == [[SIMD2(1, 2)], [SIMD2(3, 4), SIMD2(5, 6)], [], []] && run.residual.removedCounts == [8, 9, 10, 11])
-        #expect(run.residual.inPlaneCorrectionsRad == [0.001, 0.002, 0.003, 0.004])
+        #expect(run.residual.scan == [[SIMD2(1, 2)], [SIMD2(3, 4), SIMD2(5, 6)], [], []] && run.residual.removedCounts == [8, 9, 10, 0])
+        #expect(run.residual.inPlaneCorrectionsRad == [0.001, 0.002, 0.003, 0])
 
         // The two passes.
         let final = run.classification.verdicts, free = run.classification.freeSearch
-        #expect(final.map(\.verdict) == [.matrix, .indexed, .notIndexed, .noData] && final.map(\.phaseIndex) == [-1, 0, -1, -1])
+        #expect(final.map(\.verdict) == [.matrix, .indexed, .notIndexed, .noData] && final.map(\.phaseIndex) == [-1, 1, -1, -1])
         #expect(final.map(\.score) == [0.1, 0.2, 0.3, 0.4] && final.map(\.matchedCount) == [0, 12, 1, 2])
         #expect(final.map(\.survivingCount) == [1, 13, 2, 3] && final.map(\.templateScore) == [0, 0.375, 0.5, 0.625])
         #expect(final.map(\.orientationsTried) == [24, 25, 26, 27] && final.map(\.requiredMatches) == [5, 6, 7, 8])
-        #expect(final.map(\.runnerUpPhaseIndex) == [-1, 0, 0, 0] && final.map(\.runnerUpScore) == [0.31, 0.41, 0.51, 0.61])
+        #expect(final.map(\.runnerUpPhaseIndex) == [-1, 0, 1, 0] && final.map(\.runnerUpScore) == [0.31, 0.41, 0.51, 0.61])
         #expect(final.map(\.orientation) == [nil, Self.columnwise(20), nil, nil])
-        #expect(free.map(\.verdict) == [.notIndexed, .indexed, .indexed, .noData] && free.map(\.phaseIndex) == [-1, 0, 0, -1])
+        #expect(free.map(\.verdict) == [.notIndexed, .indexed, .indexed, .noData] && free.map(\.phaseIndex) == [-1, 0, 1, -1])
         #expect(free.map(\.score) == [0.5, 0.6, 0.7, 0.8] && free.map(\.matchedCount) == [2, 14, 15, 3])
         #expect(free.map(\.survivingCount) == [3, 16, 17, 4] && free.map(\.templateScore) == [0.4375, 0.6875, 0.75, 0.875])
         #expect(free.map(\.orientationsTried) == [28, 29, 30, 31] && free.map(\.requiredMatches) == [9, 10, 11, 12])
@@ -288,9 +311,11 @@ import DiffractoOrientation
         #expect(free.map(\.orientation) == [nil, Self.columnwise(30), Self.columnwise(31), nil])
         #expect(run.classification.relationAnglesRad == [0.01, 0.02, 0.03, 0.04])
         #expect(run.classification.neighbourSupported == [false, false, true, false])
-        let relationship = try #require(run.classification.relationships.first?.first)
-        #expect(relationship.relation == Self.columnwise(40) && relationship.positionCount == 36 && relationship.spreadRad == 0.005)
-        #expect(relationship.variants == [Self.columnwise(50), Self.columnwise(60)])
+        let taught = run.classification.relationships
+        #expect(taught.map { $0.map(\.relation) } == [[Self.columnwise(40)], [Self.columnwise(41), Self.columnwise(42)]])
+        #expect(taught.map { $0.map(\.positionCount) } == [[36], [37, 38]] && taught.map { $0.map(\.spreadRad) } == [[0.005], [0.006, 0.007]])
+        #expect(taught[0][0].variants == [50, 51].map(Self.columnwise))
+        #expect(taught[1].map(\.variants) == [[60], [70, 71, 72]].map { $0.map(Self.columnwise) })
 
         // Written as read: the same names, types and keys, none more and none less.
         let again = run.snapshot
@@ -309,8 +334,7 @@ import DiffractoOrientation
 
     /// The structures' slabs are the run's, whatever the caller's candidate says, and a column a later kit added does no harm.
     @Test func theRunsOwnSlabIsUsedAndAnUnknownColumnIsIgnored() throws {
-        let scan = try Base.planted().scan
-        let run = try Self.run(scan, candidates: [Self.beta])
+        let scan = try Self.planted.get(), run = try Self.single.get()
         var snapshot = run.snapshot
         snapshot.columns["later.addition"] = .float32([1])
         let wide = StructurePhase(name: "beta''", crystal: CrystalPresets.betaDoublePrime, excitationSlabInvAngstrom: 0.4)

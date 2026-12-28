@@ -89,8 +89,9 @@ extension StructurePhaseMapping {
             /// number is compared: a kit that lists as many in another order or frame has to raise the schema version.
             case otherReflections(String)
             /// A column is missing, has another length or type, or holds what no run writes: an unknown code, a phase that is not
-            /// there, a matrix that turns nothing, a position that contradicts itself. A damaged number that could be a run's is
-            /// not noticed: a file that can be damaged needs a checksum of its own.
+            /// there, an orientation or relation that is no rotation, a verdict and a reason that do not go together, or a result
+            /// at a position that was not run. Any other damaged number is not noticed: a file that can be damaged needs a checksum
+            /// of its own.
             case malformed(String)
             /// A structure is refused, as `mapFromStructures` would refuse it.
             case structure(ACOMError)
@@ -361,12 +362,12 @@ extension StructurePhaseMapping {
                                            orientations: try read.matrices("matrix.orientation", n))
 
         let counts = try read.counts("residual.count", n)
-        let positions = try read.doubles("residual.position", 2 * counts.reduce(0, +))
+        let positions = try read.positions("residual.position", counts.reduce(0, +))
         var left: [[SIMD2<Double>]] = []
         left.reserveCapacity(n)
         var next = 0
         for count in counts {
-            left.append((0..<count).map { SIMD2(positions[2 * (next + $0)], positions[2 * (next + $0) + 1]) })
+            left.append(Array(positions[next..<(next + count)]))
             next += count
         }
         let residual = MatrixResidualScan(scan: left, removedCounts: try read.counts("residual.removed", n),
@@ -394,10 +395,16 @@ extension StructurePhaseMapping {
                                         freeSearch: try read.verdicts("free_search", n, candidates: phaseCount - 1),
                                         relationships: relationships, relationAnglesRad: try read.doubles("relation_angle", n),
                                         neighbourSupported: try read.flags("neighbour_supported", n))
-        // What `mapFromStructures` states of every run.
-        for (i, verdict) in two.verdicts.enumerated() {
-            guard wasRun[i] ? (reasons[i] == nil) == (verdict.verdict == .indexed) : reasons[i] == nil && verdict.verdict == .noData else {
-                throw .malformed("no_phase_reason does not go with the verdict at position \(i)")
+        // What `wasRun` and `noPhaseReasons` say of every run.
+        for i in 0..<n where wasRun[i] {
+            guard (reasons[i] == nil) == (two.verdicts[i].verdict == .indexed) else {
+                throw .malformed("the verdict and the reason at position \(i) do not go together")
+            }
+        }
+        for i in 0..<n where !wasRun[i] {
+            guard reasons[i] == nil, two.verdicts[i].verdict == .noData, two.freeSearch[i].verdict == .noData,
+                  field.orientations[i] == nil, left[i].isEmpty, residual.removedCounts[i] == 0 else {
+                throw .malformed("position \(i) was not run and has a result")
             }
         }
 
@@ -463,14 +470,20 @@ extension StructurePhaseMapping {
         }
 
         func doubles(_ name: String, _ count: Int) throws(RestoreError) -> [Double] {
-            switch try column(name, count) {
-            case .float64(let v): return v
-            case .float32(let v): return v.map(Double.init)
+            guard case .float64(let v) = try column(name, count) else { throw .malformed("the type of \(name)") }
+            return v
+        }
+
+        /// Detector positions, x and y in turn: the one column whose type the values choose (``StructurePhaseMapping/Snapshot/Column/lossless(_:)``).
+        func positions(_ name: String, _ count: Int) throws(RestoreError) -> [SIMD2<Double>] {
+            switch try column(name, 2 * count) {
+            case .float64(let v): return (0..<count).map { SIMD2(v[2 * $0], v[2 * $0 + 1]) }
+            case .float32(let v): return (0..<count).map { SIMD2(Double(v[2 * $0]), Double(v[2 * $0 + 1])) }
             default: throw .malformed("the type of \(name)")
             }
         }
 
-        /// Orientations and relations: every matrix a run holds turns without stretching, so zeros and NaN are not one.
+        /// Orientations and relations: every matrix a run holds is a rotation.
         func turns(_ name: String, _ count: Int) throws(RestoreError) -> [simd_double3x3] {
             let v = try doubles(name, 9 * count)
             var out: [simd_double3x3] = []
@@ -478,12 +491,7 @@ extension StructurePhaseMapping {
             for i in stride(from: 0, to: v.count, by: 9) {
                 let m = simd_double3x3(columns: (SIMD3(v[i], v[i + 1], v[i + 2]), SIMD3(v[i + 3], v[i + 4], v[i + 5]),
                                                  SIMD3(v[i + 6], v[i + 7], v[i + 8])))
-                let square = m.transpose * m
-                for a in 0..<3 {
-                    for b in 0..<3 {
-                        guard abs(square[a][b] - (a == b ? 1 : 0)) < 1e-3 else { throw .malformed("\(name) holds a matrix that is no rotation") }
-                    }
-                }
+                guard CrystalOrientationSymmetry.isRotation(m) else { throw .malformed("\(name) holds a matrix that is no rotation") }
                 out.append(m)
             }
             return out
