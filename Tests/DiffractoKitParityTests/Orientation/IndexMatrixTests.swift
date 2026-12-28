@@ -3,7 +3,7 @@
 //  Role: the Index reference matrix. `PatternOrientation.index` on py4DSTEM-planted spot patterns of eight crystals of
 //        five systems (fcc Au, rock-salt MgO, bcc Fe, perovskite SrTiO3, hcp Mg and Zr, rutile TiO2, 2H-WS2), read from
 //        Tests/DiffractoOrientationTests/Fixtures/index-matrix-planted.json (tools/pins/index-matrix/planted.py: py4DSTEM
-//        f050d207 `generate_diffraction_pattern` at known orientations, `orientation_plan` at its defaults and
+//        f050d207 `generate_diffraction_pattern` at known orientations, `orientation_plan(zone_axis_range='auto')` and
 //        `match_single_pattern(num_matches_return=5)`). Per crystal 8 zone-axis classes at 0, 1 and 2 degrees of tilt (48
 //        cases) and 10 random orientations.
 //  Done when (the rule of PatternOrientationPlantedTests, docs/parity.md P45): wherever py4DSTEM's answer is within its 2°

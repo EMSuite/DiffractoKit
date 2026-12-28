@@ -12,8 +12,10 @@ rutile TiO2 and 2H-WS2. The pattern rule and py4DSTEM's call are that script's, 
   * the pattern: `generate_diffraction_pattern(orientation_matrix=M, sigma_excitation_error=0.02)` at 200 kV, k_max 1.5,
     000 dropped, spots below 1e-3 of the strongest dropped, the strongest 40 kept; positions with Gaussian noise of 0.5 px
     (1 px = 0.00125 1/Angstrom), intensities times exp(N(0, 0.2));
-  * py4DSTEM's answer: `orientation_plan(accel_voltage=200e3)` at its defaults (2 degree steps) and
-    `match_single_pattern(num_matches_return=5)`.
+  * py4DSTEM's answer: `orientation_plan(zone_axis_range='auto', accel_voltage=200e3)`, its other settings at their
+    defaults (2 degree steps), and `match_single_pattern(num_matches_return=5)`. 'auto' takes the zone axes of the crystal's
+    own point group; the default range is the cubic triangle [001], [011], [111], which leaves out most zone axes of a
+    hexagonal or tetragonal crystal.
 Cells follow py4DSTEM's convention (a along x, b in the xy plane), which is the kit's `UnitCell`.
 """
 import importlib.metadata as md
@@ -124,7 +126,7 @@ def main():
         num = np.array([s[0] for s in ph['sites']], np.intp)
         cr = Crystal(pos, num, ph['cell'])
         cr.calculate_structure_factors(K_MAX)
-        cr.orientation_plan(accel_voltage=VOLTS, progress_bar=False)
+        cr.orientation_plan(zone_axis_range='auto', accel_voltage=VOLTS, progress_bar=False)
         zones, nrot = zone_classes(cr, pos, num)
         rec = {'name': ph['name'], 'cell': ph['cell'], 'z': num.tolist(), 'frac': pos.tolist(),
                'proper_rotations': nrot, 'cases': []}
