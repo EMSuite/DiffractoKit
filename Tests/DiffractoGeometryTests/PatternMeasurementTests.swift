@@ -53,10 +53,10 @@ struct PatternMeasurementTests {
     }
 
     /// A beam stop of radius 18 px over a ring pattern, with its arm (half-width 9 px) and without (#296). With the arm the brightest
-    /// region is a cut ring: its centroid is 2.9 px off, inside the Friedel tolerance of half its 17 px radius. The stop alone leaves
-    /// a whole ring, refused as well. A disc whose middle is dark, but above the background, is a beam and is found.
-    /// Mutation: the brightness at the centroid not read (the first two come back as centres).
-    @Test func theRingAroundABeamStopIsNotTheBeam() throws {
+    /// region is a cut ring, its centroid 2.9 px off: refused. The stop alone leaves a whole ring, whose centre is right. A disc whose
+    /// middle is dark, but above the background, is a beam and is found.
+    /// Mutation: half the radius as the tolerance, whatever the middle (the cut ring comes back as a centre).
+    @Test func aRingCutByABeamStopsArmIsNotTheBeam() throws {
         let cy = 150.0, cx = 170.0
         for hasArm in [true, false] {
             let p = Self.pattern(n: 320) { y, x in
@@ -66,7 +66,13 @@ struct PatternMeasurementTests {
                 let outer: Double = 1500 * exp(-(r - 39.27) * (r - 39.27) / 4.5)
                 return 60 + inner + outer
             }
-            #expect(PatternCentre.find(pattern: p) == nil, "arm: \(hasArm)")
+            let fit = PatternCentre.find(pattern: p)
+            if hasArm {
+                #expect(fit == nil, "\(String(describing: fit))")
+            } else {
+                let whole = try #require(fit)
+                #expect(abs(whole.row - cy) < 0.25 && abs(whole.column - cx) < 0.25, "\(whole)")
+            }
         }
         let dark = Self.pattern(n: 320) { y, x in
             let r = ((y - cy) * (y - cy) + (x - cx) * (x - cx)).squareRoot()
@@ -77,6 +83,36 @@ struct PatternMeasurementTests {
         }
         let fit = try #require(PatternCentre.find(pattern: dark))
         #expect(abs(fit.row - cy) < 0.05 && abs(fit.column - cx) < 0.05, "\(fit)")
+    }
+
+    /// A visible beam whose core reads 0 (a saturated counter) or NaN (a mask) is found: its bright collar has the centre in the right
+    /// place, and the Friedel centre says so. Mutation: a dark middle refused.
+    @Test func aBeamWithASaturatedOrMaskedCoreIsFound() throws {
+        let cy = 121.3, cx = 137.8
+        for core in [Double.nan, 0] {
+            for radius in [2.0, 4] {
+                let p = Self.pattern(n: 256) { y, x in
+                    let r2 = (y - cy) * (y - cy) + (x - cx) * (x - cx)
+                    return r2 <= radius * radius ? core : 40 + 9000 * exp(-r2 / 50)
+                }
+                let fit = try #require(PatternCentre.find(pattern: p), "core \(core), radius \(radius)")
+                #expect(hypot(fit.row - cy, fit.column - cx) < 0.6, "core \(core), radius \(radius): \(fit)")
+            }
+        }
+    }
+
+    /// A stop off the beam's centre whose shadow glows: the crescent beside it is lit at its centroid, which lies pixels from the centre.
+    /// Mutation: half the radius as the tolerance of a lit middle.
+    @Test func aCrescentBesideABeamStopIsNotTheBeam() {
+        let cy = 128.0, cx = 128.0
+        let p = Self.pattern(n: 256) { y, x in
+            let r = hypot(y - cy, x - cx)
+            let halo: Double = 5000 * exp(-r * r / 800)
+            let isBehind = hypot(y - cy, x - cx + 9) < 26
+            return 40 + (isBehind ? 0.12 * halo : halo)
+        }
+        let fit = PatternCentre.find(pattern: p)
+        #expect(fit == nil, "\(String(describing: fit))")
     }
 
     @Test func noBeamNoCentre() {

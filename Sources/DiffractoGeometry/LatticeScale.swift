@@ -46,7 +46,7 @@ public enum LatticeScaleEvidence: Int, Sendable, Equatable, CaseIterable {
     case measuredSpots = 0
     /// Another scale explains them too, and predicts reflections between them that are not measured.
     case absentReflections = 1
-    /// Another scale explains them too, and only the empty places INSIDE the innermost measured spot speak against it. If a
+    /// Another scale explains them too, and only the empty places INSIDE the innermost spot it explains speak against it. If a
     /// beam stop, a mask or the central disk hides that region, this is no evidence: state it in `unobservedRadiusPixels`.
     case innerReflections = 2
     /// Nothing in the pattern decided; the prior scale the caller gave did.
@@ -95,7 +95,8 @@ public struct LatticeScaleEstimate: Sendable, Equatable {
     public let isMirrored: Bool
     /// The reflections found, by |g|, then hkl.
     public let reflections: [LatticeScaleReflection]
-    /// Peaks on one of `reflections` (within 1 % of their radius, 1 px at least), of `totalPeaks` outside the unobserved radius, the direct beam not counted.
+    /// Peaks on one of `reflections` (within 1 % of their radius, 1 px at least), of `totalPeaks` outside the unobserved radius. A direct beam within
+    /// 1 px of the origin is not counted; further off it is a peak like any other.
     public let matchedPeaks: Int
     public let totalPeaks: Int
     /// The rms distance of the matched peaks from their predicted positions, pixels.
@@ -185,7 +186,8 @@ extension LinearScale {
     ///
     /// - Parameters:
     ///   - peaksPerPosition: peak positions (pixels), one array per scan position. The direct beam may be among them: a peak
-    ///     within 1 px of the origin is taken for it and dropped.
+    ///     within 1 px of the origin is taken for it and dropped. One further off counts as a stray peak, and in a small pattern of few
+    ///     spots it can still cause a refusal or, rarely, a wrong scale: remove it, or correct the origin first.
     ///   - origin: the direct beam (pixels). With one origin per position, hand in differences and `.zero`.
     ///   - unobservedRadiusPixels: inside this radius no peak could have been recorded, or none is to be used (the central
     ///     disk, a beam stop, a detection mask). Peaks inside are dropped, and a reflection predicted there is never missed.
@@ -424,7 +426,7 @@ struct LatticeNetMatcher {
         let map: SIMD2<Double>
         let isMirrored: Bool
         let agreement: Double
-        /// The agreement without what is missing inside the innermost measured spot.
+        /// The agreement without what is missing inside the innermost spot this net explains.
         let agreementOutside: Double
         /// The agreement as if no reflection were missing.
         let agreementOfRecall: Double
