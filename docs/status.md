@@ -84,7 +84,9 @@ Live:
 - The thickness from the profile across a two-beam CBED disc (`TwoBeamThickness`): the whole profile fitted by the
   two-beam intensity with the extinction distance inside a window about the phase's structure-factor value, the fringe
   line as the cross-check, and both thicknesses when two fit equally; profiles with fewer than two minima a side are
-  refused. Checked on closed forms and an abTEM-simulated Si 220 disc (within 3 %), not yet on a measured pattern.
+  refused. Checked on closed forms and discs simulated with abTEM: Si 220 within 3 %, weaker, higher-angle reflections
+  of Al, MgO, GaAs, Mg and Ti within 5 % where not flagged (Cu 220 always flagged); strong low-angle reflections are mostly
+  refused or flagged. Not yet checked on a measured pattern.
 - The ACOM matcher (CPU reference, Metal option, optional in-plane refinement) and vector-matched phase maps.
 - The best phase per position across several structures, with ASTAR's phase reliability (`BestPhaseMatching`).
 - One orientation value, `CrystalOrientation` (DiffractoCore): py4DSTEM's matrix from a zone axis and an in-plane angle,

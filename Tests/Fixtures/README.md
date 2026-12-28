@@ -189,6 +189,8 @@ No fixture is copied from the test data of pymatgen, orix or py4DSTEM.
 | `DiffractoCoreTests/Fixtures/vesta-bond-pins.json` | 20.3 KB | `tools/pins/vesta-bonds/pins.py` |  |
 | `DiffractoCoreTests/Fixtures/ws2_2H.cif` | 568 B | `tools/pins/cells/pins.py`, `tools/pins/structure-factors/pins.py` | mac4DSTEM tests: from mac4DSTEM 7448401b (GPL-3.0, same author), named in its first comment line |
 | `DiffractoGeometryTests/Fixtures/double-diffraction-pins.json` | 49.7 KB | `tools/pins/double-diffraction/pins.py` | the rule recorded on py4DSTEM f050d207 spot patterns (no package computes it) |
+| `DiffractoGeometryTests/Fixtures/double-diffraction-stacks.json` | 38.2 KB | `tools/pins/double-diffraction/stacks.py` | abTEM 1.0.10 multislice of two-crystal stacks |
+| `DiffractoGeometryTests/Fixtures/two-beam-thickness-materials.json` | 82.3 KB | `tools/pins/two-beam-thickness/materials.py` | abTEM 1.0.10 potential slices, simulated CBED discs |
 | `DiffractoGeometryTests/Fixtures/indexing-display-pins.json` | 2.3 KB | `tools/pins/ring-display/indexing-display-pins.py` |  |
 | `DiffractoGeometryTests/Fixtures/orix-stereographic-pins.json` | 216.9 KB | `tools/pins/orix/stereographic-pins.py` |  |
 | `DiffractoGeometryTests/Fixtures/tilt-planner-planted.json` | 685.7 KB | `tools/pins/tilt-planner/planted.py` | planted truth (no package exposes holder tilts) |
