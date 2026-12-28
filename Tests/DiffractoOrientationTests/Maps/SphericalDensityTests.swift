@@ -14,10 +14,7 @@ struct SphericalDensityTests {
         struct Case: Decodable {
             let symbol: String, sigma: Double, directions: [[Double]], weights: [Double], at: [[Double]], density: [Double]
         }
-        struct Random: Decodable {
-            let symbol: String, pairs: Int, mean: Double, largest: Double, counts: [Int]
-        }
-        let cases: [Case], random: [Random]
+        let cases: [Case]
     }
 
     private static func pins() throws -> Pins {
@@ -33,7 +30,7 @@ struct SphericalDensityTests {
         return SIMD3(sin(t) * cos(a), sin(t) * sin(a), cos(t))
     }
 
-    /// Each direction alone, so that no cell gathers two: the kernel, its sum over the group and the search for near cells, to the last digits.
+    /// Each direction alone, so that no cell gathers two: the kernel, its sum over the group and the search for near cells, to 1e-5 of the kernel's top.
     @Test func everyDirectionAloneIsSciPysKernel() throws {
         for pin in try Self.pins().cases {
             let group = try #require(PointGroup.named(pin.symbol))
@@ -51,7 +48,7 @@ struct SphericalDensityTests {
         }
     }
 
-    /// Together, with cells: within 0.3 % of the density's largest value.
+    /// Together, with cells: within 0.3 % of the density's largest value for these directions.
     @Test func gatheredDirectionsStayWithinThreeThousandthsOfTheTop() throws {
         for pin in try Self.pins().cases {
             let group = try #require(PointGroup.named(pin.symbol))
@@ -92,6 +89,17 @@ struct SphericalDensityTests {
         #expect(value > 1)
         for element in PointGroup.oh.elements { #expect(abs(density.value(at: element * at) - value) < 1e-9 * value) }
         #expect(abs(density.value(at: at * -7) - value) < 1e-9 * value)
+    }
+
+    /// GaAs, GaN, a trigonal and an orthorhombic crystal without a centre: their Laue group counts, not the group alone.
+    @Test(arguments: [("-43m", "m-3m"), ("6mm", "6/mmm"), ("3m", "-3m"), ("mm2", "mmm")]) func aGroupWithoutACentreCountsAsItsLaueGroup(name: String, laue: String) throws {
+        let directions = [Self.tilted(20, 10), Self.tilted(55, 100)], at = Self.tilted(23, 14)
+        let group = try #require(PointGroup.named(name)), full = try #require(PointGroup.named(laue))
+        let value = try SphericalDensity(directions, symmetry: group, sigma: 6).value(at: at)
+        #expect(try value > 0.1 && abs(value - SphericalDensity(directions, symmetry: full, sigma: 6).value(at: at)) < 1e-9 * value)
+        // A direction and its copy by any element of the Laue group are one.
+        let density = try SphericalDensity(directions, symmetry: group, sigma: 6)
+        for element in full.elements { #expect(abs(density.value(at: element * at) - value) < 1e-9 * value) }
     }
 
     @Test func aFigureOfAMapIsTheFigureOfItsPoles() throws {
@@ -169,11 +177,16 @@ struct RandomDisorientationTests {
         #expect(abs(RandomDisorientation(try #require(PointGroup.named(name))).largest - angle) < 1e-3)
     }
 
+    @Test(arguments: [("-43m", "m-3m"), ("6mm", "6/mmm"), ("3m", "-3m"), ("mm2", "mmm")]) func aGroupWithoutACentreHasItsLaueGroupsCurve(name: String, laue: String) throws {
+        let curve = RandomDisorientation(try #require(PointGroup.named(name))), full = RandomDisorientation(try #require(PointGroup.named(laue)))
+        #expect(curve.largest == full.largest && curve.share(below: 40) == full.share(below: 40) && curve.density(at: 30) == full.density(at: 30))
+    }
+
     @Test func theShareEndsAtOneWithoutAStep() throws {
         for name in ["1", "2/m", "222", "422", "32", "622", "23", "432"] {
             let random = RandomDisorientation(try #require(PointGroup.named(name)))
             #expect(abs(random.share(below: random.largest - 1e-6) - 1) < 1e-4, "\(name): \(random.share(below: random.largest - 1e-6))")
-            #expect(random.share(below: .nan).isNaN || random.share(below: .nan) == 1)
+            #expect(random.share(below: .nan).isNaN && random.density(at: .nan).isNaN)
         }
     }
 }
