@@ -105,6 +105,36 @@ struct IndexMatrixTests {
         #expect(counts.named == counts.cases)
     }
 
+    /// Two grains in one pattern (#312): the strongest 16, 24 or 40 spots of one with the strongest 6, 10 or 10 of another. The grain with more spots is
+    /// the best answer or an alternative in 19 of 20 patterns, and an answer that is neither is flagged.
+    /// Red before, ranked on the intensities alone: Au, MgO and Fe (about 5 of 6).
+    @Test(arguments: IndexMatrix.phases)
+    func aSecondGrainDoesNotHideTheFirst(_ name: String) throws {
+        let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
+        let indexer = try PatternOrientation(structure: IndexMatrix.structure(phase), volts: IndexMatrix.file.volts)
+        let limit = 2 * Double.pi / 180, sizes = [(16, 6), (24, 10), (40, 10)]
+        func strongest(_ p: MatrixCase, _ count: Int) -> (spots: [SIMD2<Double>], intensities: [Double]) {
+            let (spots, intensities) = IndexMatrix.spots(p)
+            let order = intensities.indices.sorted { intensities[$0] > intensities[$1] }.prefix(count), top = intensities.max() ?? 1
+            return (order.map { spots[$0] }, order.map { intensities[$0] / top })
+        }
+        let cases = phase.cases.filter { $0.spots.count >= 3 * 12 }
+        var named = 0
+        for (n, p) in cases.enumerated() {
+            let size = sizes[n % 3], other = cases[(n + 7) % cases.count]
+            let one = strongest(p, size.0), two = strongest(other, size.1)
+            let r = try #require(indexer.index(spots: one.spots + two.spots, intensities: one.intensities + two.intensities))
+            func isWithin(_ o: IndexedOrientation, _ q: MatrixCase) throws -> Bool {
+                let truth = try CrystalOrientation(matrix: IndexMatrix.matrix(q.matrix))
+                return indexer.solver.angle(between: o.orientation, and: truth, includingHalfTurn: false) <= limit
+            }
+            if try ([r.best] + r.alternatives).contains(where: { try isWithin($0, p) }) { named += 1 }
+            #expect(try r.isFlagged() || isWithin(r.best, p) || isWithin(r.best, other), "\(name) \(n): neither grain and not flagged")
+        }
+        print("Index matrix, two grains \(name): the first named in \(named) of \(cases.count)")
+        #expect(20 * named >= 19 * cases.count, "\(name): \(named) of \(cases.count)")
+    }
+
     /// Every fourth pattern of the matrix with 12 spots or more (two fix any stretch), stretched by a known ratio along an axis that turns from pattern to pattern: the orientation is among
     /// the answers and the stretch is measured, where the plain call finds almost none; unstretched, the answer is the plain one.
     /// The patterns of the other crystals, indexed as this one, show what the extra freedom costs.
