@@ -28,14 +28,19 @@ public enum PatternCentre {
     /// midpoint between the pattern's median and that maximum. Nil when there is no beam to find: no finite pixel, a maximum less than
     /// `minimumContrastMADs` median absolute deviations (at least 1 grey level) above the median, or a region that reaches the pattern's edge.
     ///
-    /// A blocked or masked beam (a beam stop, with or without its arm) is refused, not answered: there the brightest region is a Bragg
-    /// spot or an arc of the stop's rim, pixels from the centre. The region is accepted only when its centroid lies within half its
-    /// radius (at least 2 px) of the pattern's Friedel centre, `FriedelCentre.find` on the pattern above its median (non-finite pixels
-    /// as 0); a visible beam is the symmetry centre and dominates that correlation, so the two agree. Two cases follow from the rule:
-    /// a pattern with one reflection whose integrated intensity is more than about half the beam's, and a weak opposite (two-beam
-    /// conditions), may be refused although the beam is visible; and a stop whose bright rim is a whole ring returns the ring's centre,
-    /// which is the right centre, with `beamRadiusPixels` and `areaPixels` describing the ring. Where this refuses, use
-    /// `FriedelCentre.find` (with the stop's mask when there is one), or a ring fit about a start centre, `RingCalibration.fitRing`.
+    /// A blocked or masked beam (a beam stop, with or without its arm) is meant to be refused, not answered: there the brightest region
+    /// is a Bragg spot or an arc of the stop's rim, pixels from the centre. The region is accepted only when its centroid lies near the
+    /// pattern's Friedel centre, `FriedelCentre.find` on the pattern above its median (non-finite pixels as 0); a visible beam is the
+    /// symmetry centre and dominates that correlation, so the two agree. Near is a tenth of the region's radius, 2 px at least. Where the
+    /// pattern is dark at the centroid it is 1 px: the 3 x 3 mean there (finite pixels) is then at most a tenth of the way from the median
+    /// to the maximum, or has no finite pixel. That is the middle of a beam whose core is saturated to 0 or masked, or of the ring around a
+    /// stop; a whole ring has its centre in the right place, and one cut by the stop's arm has its centroid pixels away.
+    ///
+    /// **Limits.** A stop that covers part of the beam leaves a bright crescent, whose centroid is answered: 4 px off for half a disc of
+    /// 10 px radius. So can be a stop whose shadow glows. Two-beam conditions (one reflection with more than about half the beam's
+    /// integrated intensity and a weak opposite) may be refused although the beam is visible. Where this refuses, or a stop is in the
+    /// pattern, use `FriedelCentre.find` (with the stop's mask when there is one; it needs finite pixels), or a ring fit about a start
+    /// centre, `RingCalibration.fitRing`.
     /// The check builds an FFT plan and runs a forward and an inverse complex transform on the pattern zero-padded to twice its size.
     public static func find(pattern: DiffractionPattern, minimumContrastMADs: Double = 20) -> PatternCentreFit? {
         let w = pattern.width, h = pattern.height
@@ -84,6 +89,11 @@ public enum PatternCentre {
         guard sum > 0 else { return nil }
         let row = sr / sum, column = sc / sum
         let radius = (Double(members.count) / Double.pi).squareRoot()
+        // A beam is lit in its middle. A saturated or masked core is not, and neither is the ring around a beam stop: a dark middle asks
+        // for a close agreement below, which a ring cut by the stop's arm does not have.
+        let middle = finiteMean(pattern, aroundRow: Int(row.rounded()), column: Int(column.rounded()))
+        let isLit = middle.map { $0 > median + leastMiddleShare * (best - median) } ?? false
+        let tolerance = isLit ? max(friedelAgreementShare * radius, friedelAgreementPixels) : friedelAgreementOfDarkMiddlePixels
         // The unscattered beam is the pattern's Friedel (point-reflection) centre, and while it is visible and stronger than
         // twice any one beam-spot product it dominates the Friedel correlation, so the two agree to a fraction of a pixel. A
         // brightest region that is not the symmetry centre is a Bragg spot or a beam stop's rim: refuse it. The check sees the
@@ -92,14 +102,36 @@ public enum PatternCentre {
         let floor = Float(median)
         let above = pattern.pixels.map { $0.isFinite ? max($0 - floor, 0) : 0 }
         guard let friedel = FriedelCentre.find(pattern: DiffractionPattern(width: w, height: h, pixels: above)),
-              hypot(friedel.row - row, friedel.column - column) <= max(0.5 * radius, friedelAgreementPixels) else { return nil }
+              hypot(friedel.row - row, friedel.column - column) <= tolerance else { return nil }
         return PatternCentreFit(row: row, column: column, beamRadiusPixels: radius, areaPixels: members.count)
     }
 
-    /// The least distance, pixels, by which the beam's centroid and the Friedel centre may differ before the beam is refused
-    /// (half the beam radius when that is larger). `FriedelCentre` is half-pixel resolved with a parabola, so it agrees with a
-    /// visible beam well inside this; a blocked beam's brightest feature lies one spot spacing or one stop radius away.
+    /// The distance, pixels, by which the beam's centroid and the Friedel centre may differ before the beam is refused
+    /// (`friedelAgreementShare` of the beam's radius when that is larger). `FriedelCentre` is half-pixel resolved with a parabola, so it
+    /// agrees with a visible beam well inside this; a blocked beam's brightest feature lies one spot spacing or one stop radius away.
     static let friedelAgreementPixels = 2.0
+
+    /// The same as a share of the radius of the region above half height.
+    static let friedelAgreementShare = 0.1
+
+    /// The same for a region that is dark in its middle. A core that is not centred on the beam (a mask placed by hand) moves the centroid
+    /// and the Friedel centre by different amounts, up to about a pixel; a ring cut by a stop's arm differs by more.
+    static let friedelAgreementOfDarkMiddlePixels = 1.0
+
+    /// How bright the pattern must be at the centre found, as a share of the way from its median to its brightest 3 x 3 mean.
+    static let leastMiddleShare = 0.1
+
+    /// The mean of the finite pixels of the 3 x 3 square about a pixel, those outside the pattern left out; nil with none.
+    static func finiteMean(_ pattern: DiffractionPattern, aroundRow row: Int, column: Int) -> Double? {
+        var sum = 0.0, count = 0.0
+        for y in max(row - 1, 0) ... min(row + 1, pattern.height - 1) {
+            for x in max(column - 1, 0) ... min(column + 1, pattern.width - 1) {
+                let v = Double(pattern.pixels[y * pattern.width + x])
+                if v.isFinite { sum += v; count += 1 }
+            }
+        }
+        return count > 0 ? sum / count : nil
+    }
 }
 
 /// A radial profile: the mean intensity at each radius about a centre.
