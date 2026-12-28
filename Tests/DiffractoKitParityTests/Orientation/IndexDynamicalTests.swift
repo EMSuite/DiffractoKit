@@ -5,7 +5,7 @@
 //        (tools/pins/index-dynamical/planted.py: py4DSTEM f050d207's Bloch waves at 300 Å, a parallel beam and a 1° precession
 //        cone, ten crystals, 6 zone axes at 0, 1, 2 and 3 degrees; `match_orientations` with `zone_axis_range='auto'` and
 //        `CrystalPhase.quantify_single_pattern(single_phase=True)` at their defaults).
-//  Done when (docs/parity.md P64): kinematic intensities only roughly describe a real foil, so no fixed error is asked for:
+//  Done when (docs/parity.md P65): kinematic intensities only roughly describe a real foil, so no fixed error is asked for:
 //  the kit's beam direction is no further from the truth than py4DSTEM's, in the median of each condition and of the tilted
 //  patterns, and no more often over 5° off; the kit names the true phase at least as often as py4DSTEM, which takes the
 //  scale as calibrated. With the scale free by 3 % (the default) the kit ties or misnames a few more, which is held as a count.

@@ -17,13 +17,13 @@
 //  p is py4DSTEM's `power_intensity`, 0.25: a foil's intensities are dynamical, and a low power leaves which reflections are
 //  excited to decide the tilt, not how strong each is (Ophus et al., Microsc. Microanal. 28 (2022) 390). Amplitudes (p = 0.5,
 //  up to 0.30.0) put crystals tilted by 2° and 3° further off than py4DSTEM's own match on its Bloch-wave patterns
-//  (docs/parity.md P64).
+//  (docs/parity.md P65).
 //
 //  A predicted spot that was not measured counts only when it would have been seen: its intensity, relative to the strongest
 //  predicted one, is at least `detectionMargin` times the weakest measured spot relative to the strongest measured one. At a
 //  low power the many weak predictions below the pattern's own detection limit would otherwise outweigh the strong ones. The
 //  margin, 16, is this kit's choice, the middle of 4 to 64: each of 4, 16 and 64 holds the kinematic planted sets (P44, P45),
-//  which 0 and 1 do not. On dynamical patterns (P64) it puts more answers within 2° than counting every prediction (377 of 478
+//  which 0 and 1 do not. On dynamical patterns (P65) it puts more answers within 2° than counting every prediction (377 of 478
 //  against 324) and leaves fewer wrong ones without a flag (35 against 72); those over 5° off stay about as many, and more
 //  answers are flagged (275 against 216).
 //  Known limit: where the measured intensities span less than the margin, no missing spot counts at all, and the tilt rests on

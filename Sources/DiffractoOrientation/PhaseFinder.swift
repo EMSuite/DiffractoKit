@@ -8,7 +8,7 @@
 //  Cryst. 48 (2015) 2012), and multi-phase matching for spots as in py4DSTEM. No package in the pinned stack
 //  ranks phases on rings; on spots py4DSTEM's `CrystalPhase.quantify_single_pattern(single_phase=True)` picks one crystal, the
 //  one whose matched orientation leaves the least of the pattern unexplained, and stands beside this ranking on patterns with
-//  dynamical intensities (docs/parity.md P64). Every number per candidate is one the kit already computes for one phase (the
+//  dynamical intensities (docs/parity.md P65). Every number per candidate is one the kit already computes for one phase (the
 //  kinematic ring list of `kinematicReflections`; the zone-axis solver's scale window, tolerance and agreement), and the
 //  order is the rule written below.
 //

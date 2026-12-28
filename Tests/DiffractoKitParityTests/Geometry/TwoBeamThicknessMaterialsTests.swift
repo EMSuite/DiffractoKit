@@ -1,6 +1,6 @@
 //
 //  TwoBeamThicknessMaterialsTests.swift
-//  Role: the thickness from simulated two-beam CBED discs of seven materials (docs/parity.md P62), read from
+//  Role: the thickness from simulated two-beam CBED discs of seven materials (docs/parity.md P63), read from
 //        Tests/DiffractoGeometryTests/Fixtures/two-beam-thickness-materials.json (tools/pins/two-beam-thickness/materials.py:
 //        twelve reflections at 200 kV, 85 and 140 mrad off the zone axis, 60 to 300 nm; abTEM 1.0.10 potential slices, a
 //        plane-wave multislice per point of the disc). The Si 220 disc (P56) is the clean textbook case; these say where the

@@ -1,6 +1,6 @@
 //
 //  PhaseFinderTests.swift
-//  DiffractoKit S11 (#166): candidate phases ranked on one pattern, on planted truth (py4DSTEM's phase match: P64). Nine
+//  DiffractoKit S11 (#166): candidate phases ranked on one pattern, on planted truth (py4DSTEM's phase match: P65). Nine
 //  candidates (Al, Au, Si, Fe, Mg, Mg2Si, β″, θ′, T1); ring lists of each phase with 0.3 % noise, a scale error up to 2 %
 //  and a fifth of the rings missing, six per phase. The true phase is first or inside the first tie every time, and Al
 //  and Au are one tie while the scale is free.

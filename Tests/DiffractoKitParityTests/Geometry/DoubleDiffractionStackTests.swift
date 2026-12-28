@@ -1,7 +1,7 @@
 //
 //  DoubleDiffractionStackTests.swift
 //  Role: the double-diffraction spots drawn for two crystals against the multislice pattern of the stack itself
-//        (docs/parity.md P63), read from Tests/DiffractoGeometryTests/Fixtures/double-diffraction-stacks.json
+//        (docs/parity.md P64), read from Tests/DiffractoGeometryTests/Fixtures/double-diffraction-stacks.json
 //        (tools/pins/double-diffraction/stacks.py: abTEM 1.0.10, Al on Si and Cu on MgO, cube on cube down [001], 50, 100
 //        and 200 Å of each at 200 kV). No Python package draws these spots, so the pin is the simulated stack: its beams that
 //        belong to neither crystal are the ones double diffraction adds.

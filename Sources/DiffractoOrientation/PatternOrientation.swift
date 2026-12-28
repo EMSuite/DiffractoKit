@@ -80,7 +80,7 @@ public struct PatternOrientationResult: Sendable, Equatable {
 
     /// The answer is flagged: an alternative exists (the pattern cannot tell orientations apart), or the tilt is spread wider
     /// than the limit (the intensities fix it poorly). On the kinematic planted sets (P45, P59) no answer more than 2° off is
-    /// unflagged. A foil's dynamical intensities are harder: of the unflagged answers on simulated 300 Å foils (P64) about one
+    /// unflagged. A foil's dynamical intensities are harder: of the unflagged answers on simulated 300 Å foils (P65) about one
     /// in four is more than 2° off with a parallel beam, one in thirty with 1° of precession.
     public func isFlagged(tiltSpreadLimit: Double = PatternOrientation.Settings.defaultTiltSpreadLimit) -> Bool {
         !alternatives.isEmpty || !(best.tiltSpread <= tiltSpreadLimit)
