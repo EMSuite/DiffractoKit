@@ -237,6 +237,24 @@ extension PhaseVectorMatcher {
                                                        maximumPositions: Int = 300,
                                                        limitRad: Double = 8 * Double.pi / 180,
                                                        minimumGain: Double = 0.02) -> LearnedOrientationRelationship {
+        refiningOrientationRelationship(relationship, positions: positions, candidate: candidate, settings: settings,
+                                        matrixSymmetry: matrixSymmetry, precipitateSymmetry: precipitateSymmetry,
+                                        originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+                                        maximumPositions: maximumPositions, limitRad: limitRad, minimumGain: minimumGain, maximumWorkers: nil)
+    }
+
+    /// The same on at most `maximumWorkers` threads (nil: the active processor count). It moves no number: the positions' scores
+    /// are added in their order.
+    static func refiningOrientationRelationship(_ relationship: LearnedOrientationRelationship,
+                                                positions: [(peaks: [SIMD2<Double>], matrixOrientation: simd_double3x3)],
+                                                candidate: PhaseOrientationCandidate,
+                                                settings: PhaseOrientationSearchSettings,
+                                                matrixSymmetry: CrystalOrientationSymmetry,
+                                                precipitateSymmetry: CrystalOrientationSymmetry,
+                                                originX: Float, originY: Float, invAngstromPerPixel: Double,
+                                                maximumPositions: Int = 300,
+                                                limitRad: Double = 8 * Double.pi / 180,
+                                                minimumGain: Double = 0.02, maximumWorkers: Int?) -> LearnedOrientationRelationship {
         let stride = max(1, (positions.count + max(1, maximumPositions) - 1) / max(1, maximumPositions))
         var sample: [(vectors: [SIMD2<Double>], matrix: simd_double3x3)] = []
         for k in Swift.stride(from: 0, to: positions.count, by: stride) {
@@ -254,8 +272,11 @@ extension PhaseVectorMatcher {
         func cost(_ w: SIMD3<Double>) -> Double {
             let relation = rotation(w) * relationship.relation
             let variants = OrientationRelationship.variants(of: relation, matrix: matrixSymmetry, precipitate: precipitateSymmetry)
-            return sample.reduce(0) { $0 + bestVariantScore(vectors: $1.vectors, matrixOrientation: $1.matrix, variants: variants,
-                                                            candidate: candidate, settings: settings) }
+            let scores = onWorkers(sample.count, maximumWorkers: maximumWorkers) { [sample] i in
+                bestVariantScore(vectors: sample[i].vectors, matrixOrientation: sample[i].matrix, variants: variants,
+                                 candidate: candidate, settings: settings)
+            }
+            return scores.reduce(0, +)
         }
         var w = SIMD3<Double>(repeating: 0)
         var best = cost(w)

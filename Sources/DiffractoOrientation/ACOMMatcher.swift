@@ -8,7 +8,8 @@
 //
 //  The peak of corr over Δφ is the in-plane angle, its height the score. A second pass on the unconjugated product correlates
 //  the azimuth-reversed image, covering the mirror half of the proper-rotation zone that the sampled zone does not reach
-//  (py4DSTEM `inversion_symmetry`, `Orientation.mirror`). The scan loop, selection, progress and cancellation are in ACOMScan.swift; the
+//  (py4DSTEM `inversion_symmetry`, `Orientation.mirror`). Only the templates that can still win are computed (`ACOMScreen`,
+//  ACOMScreening.swift); the numbers are those of computing them all. The scan loop, selection, progress and cancellation are in ACOMScan.swift; the
 //  Metal option (`ACOMBackend.metal`) is in ACOMMetal.swift; the CPU path in this file is the reference.
 //
 
@@ -22,6 +23,8 @@ public struct ACOMMatcher: Sendable {
     public let library: ACOMTemplateLibrary
     private let fft: FFT1D
     private let symmetry: CrystalOrientationSymmetry
+    /// Which templates a match has to compute; nil when all of them.
+    private let screen: ACOMScreen?
     /// Whether ``match(peaks:originX:originY:invAngstromPerPixel:)`` places the in-plane angle between the azimuthal bins
     /// (see ``init(library:refinesInPlaneAngle:)``).
     public let refinesInPlaneAngle: Bool
@@ -38,6 +41,18 @@ public struct ACOMMatcher: Sendable {
         self.library = library
         self.fft = fft
         self.symmetry = library.orientationSymmetry
+        self.screen = ACOMScreen(library: library)
+    }
+
+    /// The matcher that computes every template for every pattern: what the screened one is tested against.
+    package func withoutScreening() -> ACOMMatcher { ACOMMatcher(computingEveryTemplateOf: self) }
+
+    private init(computingEveryTemplateOf other: ACOMMatcher) {
+        library = other.library
+        fft = other.fft
+        symmetry = other.symmetry
+        refinesInPlaneAngle = other.refinesInPlaneAngle
+        screen = nil
     }
 
     /// The least number of peaks a pattern needs.
@@ -60,16 +75,19 @@ public struct ACOMMatcher: Sendable {
         -> OrientationResult where Peaks.Element == ACOMPeak {
         guard let experimental = experimentalFFT(peaks: peaks, originX: originX, originY: originY,
                                                  invAngstromPerPixel: invAngstromPerPixel) else { return .empty }
-        let all = correlate(experimentalRe: experimental.re, experimentalIm: experimental.im)
-        let selected = Self.selectOrientation(zoneAxes: library.zoneAxes, scores: all.scores, bins: all.bins,
-                                              distinctOrientationRadians: library.distinctOrientationRadians)
-        guard selected.template >= 0 else { return .empty }
+        let zoneAxes = library.zoneAxes
+        var scores = TemplateScores(matcher: self, experimentalRe: experimental.re, experimentalIm: experimental.im)
+        // A score that is not a number wins nothing.
+        guard let winner = scores.best(where: { _ in true }), winner.score > -.greatestFiniteMagnitude else { return .empty }
+        // The best distinct runner-up: the rule of `selectOrientation`.
+        let axis = zoneAxes[winner.template], cosLimit = cos(library.distinctOrientationRadians)
+        let second = scores.best(where: { $0 != winner.template && !(simd_dot(zoneAxes[$0], axis) > cosLimit) })
         let offset = refinesInPlaneAngle
-            ? binOffset(template: selected.template, bin: selected.bin, mirrored: all.mirrored[selected.template],
+            ? binOffset(template: winner.template, bin: winner.bin, mirrored: winner.mirrored,
                         experimentalRe: experimental.re, experimentalIm: experimental.im)
             : 0
-        return makeResult(bestTemplate: selected.template, bestBin: selected.bin, bestScore: selected.score,
-                          secondScore: selected.secondScore, mirrored: all.mirrored[selected.template], binOffset: offset)
+        return makeResult(bestTemplate: winner.template, bestBin: winner.bin, bestScore: winner.score,
+                          secondScore: second?.score ?? 0, mirrored: winner.mirrored, binOffset: offset)
     }
 
     /// The best match among the templates whose beam direction is within `withinRadians` of `zoneAxis` (a unit vector in
@@ -81,15 +99,10 @@ public struct ACOMMatcher: Sendable {
         -> OrientationResult where Peaks.Element == ACOMPeak {
         guard let experimental = experimentalFFT(peaks: peaks, originX: originX, originY: originY,
                                                  invAngstromPerPixel: invAngstromPerPixel) else { return .empty }
-        let all = correlate(experimentalRe: experimental.re, experimentalIm: experimental.im)
-        let cosLimit = cos(withinRadians)
-        var best = -1
-        for t in 0..<all.scores.count where simd_dot(library.zoneAxes[t], zoneAxis) >= cosLimit {
-            if best < 0 || all.scores[t] > all.scores[best] { best = t }
-        }
-        guard best >= 0 else { return .empty }
-        return makeResult(bestTemplate: best, bestBin: Int(all.bins[best]), bestScore: all.scores[best], secondScore: 0,
-                          mirrored: all.mirrored[best])
+        let zoneAxes = library.zoneAxes, cosLimit = cos(withinRadians)
+        var scores = TemplateScores(matcher: self, experimentalRe: experimental.re, experimentalIm: experimental.im)
+        guard let best = scores.best(where: { simd_dot(zoneAxes[$0], zoneAxis) >= cosLimit }) else { return .empty }
+        return makeResult(bestTemplate: best.template, bestBin: best.bin, bestScore: best.score, secondScore: 0, mirrored: best.mirrored)
     }
 
     /// The `count` best matches at distinct orientations, best first: the winner, then the best template farther than the
@@ -100,20 +113,17 @@ public struct ACOMMatcher: Sendable {
                                            count: Int) -> [OrientationResult] where Peaks.Element == ACOMPeak {
         guard count > 0, let experimental = experimentalFFT(peaks: peaks, originX: originX, originY: originY,
                                                              invAngstromPerPixel: invAngstromPerPixel) else { return [] }
-        let all = correlate(experimentalRe: experimental.re, experimentalIm: experimental.im)
-        let cosLimit = cos(library.distinctOrientationRadians)
-        var taken: [Int] = []
+        let zoneAxes = library.zoneAxes, cosLimit = cos(library.distinctOrientationRadians)
+        var scores = TemplateScores(matcher: self, experimentalRe: experimental.re, experimentalIm: experimental.im)
+        var taken: [TemplateScore] = []
         while taken.count < count {
-            var best = -1
-            for t in 0..<all.scores.count {
-                if taken.contains(where: { $0 == t || simd_dot(library.zoneAxes[$0], library.zoneAxes[t]) > cosLimit }) { continue }
-                if best < 0 || all.scores[t] > all.scores[best] { best = t }
-            }
-            guard best >= 0 else { break }
+            guard let best = scores.best(where: { t in
+                !taken.contains { $0.template == t || simd_dot(zoneAxes[$0.template], zoneAxes[t]) > cosLimit }
+            }) else { break }
             taken.append(best)
         }
         return taken.map {
-            makeResult(bestTemplate: $0, bestBin: Int(all.bins[$0]), bestScore: all.scores[$0], secondScore: 0, mirrored: all.mirrored[$0])
+            makeResult(bestTemplate: $0.template, bestBin: $0.bin, bestScore: $0.score, secondScore: 0, mirrored: $0.mirrored)
         }
     }
 
@@ -146,7 +156,10 @@ public struct ACOMMatcher: Sendable {
         -> [Float] where Peaks.Element == ACOMPeak {
         guard let experimental = experimentalFFT(peaks: peaks, originX: originX, originY: originY,
                                                  invAngstromPerPixel: invAngstromPerPixel) else { return [] }
-        return correlate(experimentalRe: experimental.re, experimentalIm: experimental.im).scores
+        var sumRe = [Float](repeating: 0, count: library.geometry.nAzimuthal), sumIm = sumRe
+        return (0..<library.count).map {
+            correlate(template: $0, experimentalRe: experimental.re, experimentalIm: experimental.im, sumRe: &sumRe, sumIm: &sumIm).score
+        }
     }
 
     /// The measured pattern's polar image after the deposition, blur, per-ring mean subtraction and unit normalisation of the
@@ -185,46 +198,89 @@ public struct ACOMMatcher: Sendable {
         return ACOMTemplateLibrary.ringFFTs(polar, geometry: library.geometry, fft: fft)
     }
 
-    /// Both passes for every template: per template the larger score (the mirrored pass only when strictly larger), its
-    /// azimuthal bin and which pass won.
-    private func correlate(experimentalRe: [Float], experimentalIm: [Float])
-        -> (scores: [Float], bins: [UInt32], mirrored: [Bool]) {
+    /// One template's match with one pattern: the larger score of the two passes, its azimuthal bin and which pass won.
+    fileprivate struct TemplateScore {
+        var template: Int
+        var score: Float
+        var bin: Int
+        var mirrored: Bool
+    }
+
+    /// The scores of one pattern's templates, computed when they are asked for and only where the screen leaves a template a
+    /// chance. The answers are those of computing every template.
+    fileprivate struct TemplateScores {
+        private let matcher: ACOMMatcher
+        private let experimentalRe: [Float], experimentalIm: [Float]
+        private let screened: (values: [Float], margin: Float)?
+        private var computed: [Int: TemplateScore] = [:]
+        private var sumRe: [Float], sumIm: [Float]
+
+        init(matcher: ACOMMatcher, experimentalRe: [Float], experimentalIm: [Float]) {
+            self.matcher = matcher
+            self.experimentalRe = experimentalRe
+            self.experimentalIm = experimentalIm
+            screened = matcher.screen?.scores(experimentalRe: experimentalRe, experimentalIm: experimentalIm)
+            sumRe = [Float](repeating: 0, count: matcher.library.geometry.nAzimuthal)
+            sumIm = sumRe
+        }
+
+        private mutating func score(_ t: Int) -> TemplateScore {
+            if let known = computed[t] { return known }
+            let score = matcher.correlate(template: t, experimentalRe: experimentalRe, experimentalIm: experimentalIm,
+                                          sumRe: &sumRe, sumIm: &sumIm)
+            computed[t] = score
+            return score
+        }
+
+        /// The best template among those `eligible` names, the first in library order of equal ones; nil when it names none.
+        mutating func best(where eligible: (Int) -> Bool) -> TemplateScore? {
+            // The best template's screened score is at least the highest screened score less two margins.
+            var floor = -Float.infinity
+            if let screened {
+                var highest = -Float.infinity
+                for t in screened.values.indices where screened.values[t] > highest && eligible(t) { highest = screened.values[t] }
+                floor = highest - 2 * screened.margin
+            }
+            var best: TemplateScore?
+            for t in 0..<matcher.library.count {
+                if let screened, screened.values[t] < floor { continue }
+                guard eligible(t) else { continue }
+                let candidate = score(t)
+                if best == nil || candidate.score > best!.score { best = candidate }
+            }
+            return best
+        }
+    }
+
+    /// Both passes for one template: the larger score (the mirrored pass only when strictly larger), its azimuthal bin and which
+    /// pass won. This is the reference arithmetic: every score a match reports comes from here.
+    private func correlate(template t: Int, experimentalRe: [Float], experimentalIm: [Float], sumRe: inout [Float], sumIm: inout [Float])
+        -> TemplateScore {
         let na = library.geometry.nAzimuthal, nr = library.geometry.nRadial
         let invScale = 1 / Float(na)    // the FFT's inverse is unnormalised
-        let count = library.count
-        var scores = [Float](repeating: 0, count: count)
-        var bins = [UInt32](repeating: 0, count: count)
-        var mirrored = [Bool](repeating: false, count: count)
-        var sumRe = [Float](repeating: 0, count: na)
-        var sumIm = [Float](repeating: 0, count: na)
+        let offset = t * nr * na
+        var out = TemplateScore(template: t, score: 0, bin: 0, mirrored: false)
         for pass in 0..<2 {
             // pass 0: conj(E)·T, the forward correlation; pass 1: E·T, the correlation of the azimuth-reversed image.
             let imaginarySign: Float = pass == 0 ? -1 : 1
-            for t in 0..<count {
-                let offset = t * nr * na
-                for a in 0..<na { sumRe[a] = 0; sumIm[a] = 0 }
-                for r in 0..<nr {
-                    let base = r * na
-                    for a in 0..<na {
-                        let er = experimentalRe[base + a], eIm = imaginarySign * experimentalIm[base + a]
-                        let tr = library.templateFFTRe[offset + base + a], ti = library.templateFFTIm[offset + base + a]
-                        sumRe[a] += er * tr - eIm * ti
-                        sumIm[a] += er * ti + eIm * tr
-                    }
-                }
-                fft.transform(re: &sumRe, im: &sumIm, forward: false)
-                var best: Float = -.greatestFiniteMagnitude
-                var bestBin = 0
-                for a in 0..<na where sumRe[a] > best { best = sumRe[a]; bestBin = a }
-                best *= invScale
-                if pass == 0 || best > scores[t] {
-                    scores[t] = best
-                    bins[t] = UInt32(bestBin)
-                    mirrored[t] = pass == 1
+            for a in 0..<na { sumRe[a] = 0; sumIm[a] = 0 }
+            for r in 0..<nr {
+                let base = r * na
+                for a in 0..<na {
+                    let er = experimentalRe[base + a], eIm = imaginarySign * experimentalIm[base + a]
+                    let tr = library.templateFFTRe[offset + base + a], ti = library.templateFFTIm[offset + base + a]
+                    sumRe[a] += er * tr - eIm * ti
+                    sumIm[a] += er * ti + eIm * tr
                 }
             }
+            fft.transform(re: &sumRe, im: &sumIm, forward: false)
+            var best: Float = -.greatestFiniteMagnitude
+            var bestBin = 0
+            for a in 0..<na where sumRe[a] > best { best = sumRe[a]; bestBin = a }
+            best *= invScale
+            if pass == 0 || best > out.score { out = TemplateScore(template: t, score: best, bin: bestBin, mirrored: pass == 1) }
         }
-        return (scores, bins, mirrored)
+        return out
     }
 
     /// The winner and the best *distinct* runner-up. `1 − second/best` is a confidence only if "second" is a different

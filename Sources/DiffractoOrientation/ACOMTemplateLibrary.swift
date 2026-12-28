@@ -419,16 +419,15 @@ public struct ACOMTemplateLibrary: Sendable {
         }
         for i in 0..<taps.count { taps[i] /= s }
         let na = geo.nAzimuthal
-        var ring = [Float](repeating: 0, count: na)
+        // The ring continued by the kernel's radius to both sides, so that no bin needs a wrapped index; every bin adds its taps
+        // in the kernel's order.
+        var ring = [Float](repeating: 0, count: na), around = [Float](repeating: 0, count: na + 2 * radius)
         for r in 0..<geo.nRadial {
             let base = r * na
-            for a in 0..<na {
-                var acc: Float = 0
-                for t in -radius...radius {
-                    let aa = ((a + t) % na + na) % na
-                    acc += img[base + aa] * taps[t + radius]
-                }
-                ring[a] = acc
+            for i in 0..<around.count { around[i] = img[base + ((i - radius) % na + na) % na] }
+            for a in 0..<na { ring[a] = 0 }
+            for (t, tap) in taps.enumerated() {
+                for a in 0..<na { ring[a] += around[a + t] * tap }
             }
             for a in 0..<na { img[base + a] = ring[a] }
         }
