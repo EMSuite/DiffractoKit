@@ -46,7 +46,7 @@ public enum LatticeScaleEvidence: Int, Sendable, Equatable, CaseIterable {
     case measuredSpots = 0
     /// Another scale explains them too, and predicts reflections between them that are not measured.
     case absentReflections = 1
-    /// Another scale explains them too, and only the empty places INSIDE the innermost measured spot speak against it. If a
+    /// Another scale explains them too, and only the empty places INSIDE the innermost spot it explains speak against it. If a
     /// beam stop, a mask or the central disk hides that region, this is no evidence: state it in `unobservedRadiusPixels`.
     case innerReflections = 2
     /// Nothing in the pattern decided; the prior scale the caller gave did.
@@ -95,7 +95,8 @@ public struct LatticeScaleEstimate: Sendable, Equatable {
     public let isMirrored: Bool
     /// The reflections found, by |g|, then hkl.
     public let reflections: [LatticeScaleReflection]
-    /// Peaks on one of `reflections` (within 1 % of their radius, 1 px at least), of `totalPeaks` outside the unobserved radius.
+    /// Peaks on one of `reflections` (within 1 % of their radius, 1 px at least), of `totalPeaks` outside the unobserved radius. A direct beam within
+    /// 1 px of the origin is not counted; further off it is a peak like any other.
     public let matchedPeaks: Int
     public let totalPeaks: Int
     /// The rms distance of the matched peaks from their predicted positions, pixels.
@@ -184,7 +185,9 @@ extension LinearScale {
     /// pattern, a wrong scale can come back with `.absentReflections` as its evidence.
     ///
     /// - Parameters:
-    ///   - peaksPerPosition: peak positions (pixels), one array per scan position.
+    ///   - peaksPerPosition: peak positions (pixels), one array per scan position. The direct beam may be among them: a peak
+    ///     within 1 px of the origin is taken for it and dropped. One further off counts as a stray peak, and in a small pattern of few
+    ///     spots it can still cause a refusal or, rarely, a wrong scale: remove it, or correct the origin first.
     ///   - origin: the direct beam (pixels). With one origin per position, hand in differences and `.zero`.
     ///   - unobservedRadiusPixels: inside this radius no peak could have been recorded, or none is to be used (the central
     ///     disk, a beam stop, a detection mask). Peaks inside are dropped, and a reflection predicted there is never missed.
@@ -209,7 +212,9 @@ extension LinearScale {
         let peaks: [[SIMD2<Double>]] = peaksPerPosition.map { list in
             list.map { $0 - origin }.filter { p in
                 let r = simd_length(p)
-                return r.isFinite && r > 0 && r > unobservedRadiusPixels
+                // At the origin lies the reflection 000: a peak within a spot's own tolerance of it is the direct beam. Kept, it
+                // would be the innermost measured spot, and no place would be left inside it to say that nothing is there.
+                return r.isFinite && r > LatticeNetMatcher.tolerance(0) && r > unobservedRadiusPixels
             }
         }
         let spots = returningSpots(peaks)
@@ -421,7 +426,7 @@ struct LatticeNetMatcher {
         let map: SIMD2<Double>
         let isMirrored: Bool
         let agreement: Double
-        /// The agreement without what is missing inside the innermost measured spot.
+        /// The agreement without what is missing inside the innermost spot this net explains.
         let agreementOutside: Double
         /// The agreement as if no reflection were missing.
         let agreementOfRecall: Double
@@ -570,7 +575,9 @@ struct LatticeNetMatcher {
         // same |g| and |F|²) measured. Where one is, the crystal shows the family, and its other members are missing for a
         // reason that says nothing about the scale (a tilt, a mask, the detector's edge).
         let size = simd_length(map)
-        let innermostSpot = simd_length(spots[0]), outermostSpot = simd_length(spots[spots.count - 1])
+        // The innermost spot this net explains, not the innermost peak: a stray peak near the centre, or a direct beam further from
+        // the origin than a peak's tolerance, says nothing about how far in a reflection could have been recorded.
+        let innermostSpot = simd_length(found[0].spot), outermostSpot = simd_length(spots[spots.count - 1])
         let inside = innermostSpot - Self.tolerance(innermostSpot)
         let isHit = Set(hits)
         func hasMeasuredEquivalent(_ node: LatticeNode) -> Bool {
