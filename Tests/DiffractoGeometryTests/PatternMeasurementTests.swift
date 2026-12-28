@@ -102,7 +102,7 @@ struct PatternMeasurementTests {
     }
 
     /// The same with a core that is not centred on the beam, as a mask placed by hand. The centroid is then up to about a pixel off.
-    /// Mutation: 0.5 px as the tolerance of a dark middle (all four are refused).
+    /// Mutation: 0.5 px as the tolerance of a dark middle (three are refused; the first has a lit middle, so the wider tolerance applies to it).
     @Test func aBeamWithACoreBesideItsCentreIsFound() throws {
         let cy = 121.3, cx = 137.8
         for (core, radius, shift) in [(Double.nan, 2.0, 0.8), (.nan, 4, 0.4), (0, 4, 0.4), (0, 5, 0.4)] {
