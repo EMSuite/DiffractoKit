@@ -44,16 +44,19 @@ public nonisolated struct RandomDisorientation: Sendable {
         largest = Self.farthest(planes) * 180 / .pi
     }
 
-    /// The share of random pairs whose disorientation is at most `angle` degrees: 0 to 1. A histogram's bar holds the difference between its edges.
+    /// The share of random pairs whose disorientation is at most `angle` degrees: 0 to 1, NaN for NaN. A histogram's bar holds the difference between
+    /// its edges.
     public func share(below angle: Double) -> Double {
+        guard !angle.isNaN else { return .nan }
         guard angle < largest else { return 1 }
         guard angle > 0 else { return 0 }
         let radians = angle * .pi / 180, ended = countEnded(before: radians)
         return min(order * (sums[ended] + Double(ends.count - ended) * Self.turns(below: radians)) / Double(ends.count), 1)
     }
 
-    /// The density at `angle` degrees, per degree; its integral is 1.
+    /// The density at `angle` degrees, per degree; its integral is 1. NaN for NaN.
     public func density(at angle: Double) -> Double {
+        guard !angle.isNaN else { return .nan }
         guard angle > 0, angle < largest else { return 0 }
         let radians = angle * .pi / 180
         return order * (1 - cos(radians)) / 180 * Double(ends.count - countEnded(before: radians)) / Double(ends.count)

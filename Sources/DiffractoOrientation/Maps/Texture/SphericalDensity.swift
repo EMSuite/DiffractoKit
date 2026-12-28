@@ -12,11 +12,11 @@
 //
 //  WHY BESIDE `PoleDensityFunction`: orix 0.15.0, which that type follows, smooths counts over bins of azimuth and of the cosine of the tilt. Next to
 //  the pole of the projection an azimuth bin is far less than a degree and the first tilt bin is 8.5° high, so a pole there is thinned out: the
-//  {100} pole of a cube texture of 5° spread reads 4.7 in the centre and 26 at the rim, where both are 22 here. The two agree where
-//  orix's bins are as wide as high, 53° from the centre.
+//  {100} pole of a cube texture of 5° spread reads 4.7 in the centre and 26 at the rim, where both are 22 here. Nor is orix's σ this one: 53° from
+//  the centre its 1° bins are as wide as high, but 0.8° on the sphere, so its σ of 5 bins is 4° here, and the peaks there are higher.
 //
 //  A big map costs no more than a sphere full of cells: directions are gathered in cells an eighth of σ wide, each with its weight and mean
-//  direction. What is lost of their spread inside a cell lowers a sharp peak by about 0.1 %. Kernel values below 1e-5 of the kernel's top are left out.
+//  direction. What is lost of their spread inside a cell raises a sharp peak by about 0.1 %, and by 0.4 % at most. Kernel values below 1e-5 of the kernel's top are left out.
 //
 //  Reference: scipy's `scipy.stats.vonmises_fisher`, tools/pins/orix/spherical-density-pins.py (docs/parity.md).
 //
@@ -116,7 +116,8 @@ public nonisolated struct SphericalDensity: Sendable {
         return scale * (kernels(at: x) + kernels(at: -x))
     }
 
-    /// `value(at:)` of many directions, on all cores: the nodes of a figure's raster.
+    /// `value(at:)` of many directions, on all cores: the nodes of a figure's raster. Each costs the few thousand cells in its reach, at any σ. Nodes a
+    /// quarter of σ apart hold all there is to see, 5000 for a pole figure at σ 5°; a plain loop has them in under a tenth of a second.
     public func values(at directions: [SIMD3<Double>]) -> [Double] {
         let bands = max(1, min(directions.count, ProcessInfo.processInfo.activeProcessorCount * 8))
         let per = (directions.count + bands - 1) / bands
@@ -167,10 +168,9 @@ public nonisolated struct SphericalDensity: Sendable {
 
     /// Half the azimuth window in which a direction of tilt `from`...`to` can lie within `radius` of one of tilt `tilt`; nil for all azimuths.
     static func halfWindow(tilt: Double, from low: Double, to high: Double, radius: Double) -> Double? {
-        // Within a circle that holds a pole of z every azimuth occurs. Otherwise it is widest at sin Δφ = sin radius / sin tilt.
+        // Within a circle that holds a pole of z every azimuth occurs. Otherwise the radius is below 90°, and it is widest at sin Δφ = sin radius / sin tilt.
         guard tilt - radius > 0, tilt + radius < .pi, low > 0, high < .pi else { return nil }
-        let widest = acos(cos(tilt) / cos(radius))
-        let theta = radius < .pi / 2 ? min(max(widest, low), high) : low
+        let theta = min(max(acos(cos(tilt) / cos(radius)), low), high)
         let cosine = (cos(radius) - cos(tilt) * cos(theta)) / (sin(tilt) * sin(theta))
         return cosine <= -1 ? nil : acos(min(cosine, 1)) + 1e-9
     }
