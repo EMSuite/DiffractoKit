@@ -26,6 +26,11 @@ extension StructurePhaseMapping {
     /// JSON has no infinity: a run with a setting that is not finite needs a coder that writes such numbers as text.
     public struct Snapshot: Sendable, Equatable {
         /// The schema this kit writes. A snapshot of a newer schema is refused.
+        ///
+        /// A stored run outlives the kit that wrote it, in both directions. An addition is read as absent from an older file
+        /// (`decodeIfPresent`, a column asked for only when it is there). An older kit ignores what it does not know, so the
+        /// version rises whenever ignoring the addition would change an answer of the rebuilt run, and with every change of
+        /// what a stored name means. `StructurePhaseMappingSnapshotTests.theStoredFormIsPinned` holds the names, types and order.
         public static let currentSchemaVersion = 1
 
         public var header: Header
@@ -80,7 +85,8 @@ extension StructurePhaseMapping {
             case otherCandidateCount(expected: Int, given: Int)
             /// The structures' fingerprints were made by another version of the hash, so they cannot be compared.
             case otherFingerprintVersion(Int)
-            /// This kit computes other reflections from the structure than the kit that made the run.
+            /// This kit computes another number of reflections from the structure than the kit that made the run. Only the
+            /// number is compared: a kit that lists as many in another order or frame has to raise the schema version.
             case otherReflections(String)
             /// A column is missing, has another length, or holds a value that no run writes.
             case malformed(String)
@@ -122,6 +128,13 @@ extension StructurePhaseMapping {
             public var matrixDistortion: Distortion?
             /// How many relationships each candidate taught, in the order of the relationship columns.
             public var relationshipCounts: [Int]
+
+            /// The names stored runs hold: they stay when a property is renamed.
+            private enum CodingKeys: String, CodingKey {
+                case schemaVersion, width, height, phaseNames, structureFingerprints, fingerprintVersion, reflectionCounts
+                case excitationSlabsInvAngstrom, settings, originX, originY, invAngstromPerPixel, regularizedPositionCount
+                case matrixDistortion, relationshipCounts
+            }
 
             init(schemaVersion: Int, width: Int, height: Int, phaseNames: [String], structureFingerprints: [String],
                  reflectionCounts: [Int], excitationSlabsInvAngstrom: [Double], settings: StructurePhaseMappingSettings,
@@ -172,6 +185,8 @@ extension StructurePhaseMapping {
                 public var pairCount: Int
                 public var residualInvAngstrom: Double
                 public var residualWithoutStretchInvAngstrom: Double
+
+                private enum CodingKeys: String, CodingKey { case affine, pairCount, residualInvAngstrom, residualWithoutStretchInvAngstrom }
             }
         }
     }
@@ -280,6 +295,9 @@ extension StructurePhaseMapping {
               header.excitationSlabsInvAngstrom.count == phaseCount - 1, header.relationshipCounts.count == phaseCount - 1,
               header.relationshipCounts.allSatisfy({ (0...1_000_000).contains($0) }) else { throw .malformed("the phase list") }
         guard header.regularizedPositionCount >= 0 else { throw .malformed("the number of regularized positions") }
+        guard header.invAngstromPerPixel.isFinite, header.invAngstromPerPixel > 0, header.originX.isFinite, header.originY.isFinite else {
+            throw .malformed("the calibration")
+        }
         guard candidates.count == phaseCount - 1 else {
             throw .otherCandidateCount(expected: phaseCount - 1, given: candidates.count)
         }
@@ -394,7 +412,11 @@ extension StructurePhaseMapping {
             return v
         }
 
-        func flags(_ name: String, _ count: Int) throws(RestoreError) -> [Bool] { try bytes(name, count).map { $0 != 0 } }
+        func flags(_ name: String, _ count: Int) throws(RestoreError) -> [Bool] {
+            let values = try bytes(name, count)
+            guard values.allSatisfy({ $0 <= 1 }) else { throw .malformed("\(name) holds more than yes and no") }
+            return values.map { $0 == 1 }
+        }
 
         func integers(_ name: String, _ count: Int) throws(RestoreError) -> [Int] {
             guard case .int32(let v) = try column(name, count) else { throw .malformed("the type of \(name)") }
@@ -452,6 +474,7 @@ extension StructurePhaseMapping {
                 guard (-1..<candidates).contains(phase[i]), kind != .indexed || phase[i] >= 0 else {
                     throw .malformed("\(name).phase at position \(i)")
                 }
+                guard kind != .indexed || orientation[i] != nil else { throw .malformed("\(name).orientation is missing at position \(i)") }
                 guard (-1..<candidates).contains(other[i]) else { throw .malformed("\(name).runner_up_phase at position \(i)") }
                 var v = PhaseOrientationVerdict()
                 v.verdict = kind

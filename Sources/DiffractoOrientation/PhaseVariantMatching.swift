@@ -95,7 +95,7 @@ struct VariantScorer {
             out.ownVectors += 1
             var nearest = 0, distance = Double.infinity
             for (k, sp) in spots.enumerated() { let d = simd_length(u - sp); if d < distance { distance = d; nearest = k } }
-            guard distance <= pairRadiusInvAngstrom else { continue }
+            guard distance.isFinite, distance <= pairRadiusInvAngstrom else { continue }   // infinite: a trial with no spot
             out.ownMatched += 1
             if !matrixSpots.contains(where: { simd_length($0 - spots[nearest]) <= matrixToleranceInvAngstrom }) { own.insert(nearest) }
         }

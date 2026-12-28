@@ -74,7 +74,8 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
     }
 
     /// Reads settings stored by this kit or an earlier one. A setting added after schema 1 of the snapshot is read with
-    /// `decodeIfPresent` and the value that means "as before it existed", so that earlier runs stay readable.
+    /// `decodeIfPresent` and the value that means "as before it existed", so that earlier runs stay readable; it also raises
+    /// ``StructurePhaseMapping/Snapshot/currentSchemaVersion`` when a run made with it is answered differently without it.
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         reachInvAngstrom = try container.decode(Double.self, forKey: .reachInvAngstrom)
