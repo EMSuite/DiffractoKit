@@ -104,7 +104,8 @@ public struct CrystalOrientationSymmetry: Sendable {
     /// This is a single rotation representative, not py4DSTEM's three independent pole families.
     public func reduce(_ matrix: simd_double3x3) throws ->
         (matrix: simd_double3x3, disorientationRad: Float) {
-        guard Self.isRotation(matrix) else { throw OrientationSymmetryError.invalidRotation }
+        guard Self.finite(matrix), Self.matrixGap(matrix.transpose * matrix,matrix_identity_double3x3) <= 1e-8,
+              abs(simd_determinant(matrix)-1) <= 1e-8 else { throw OrientationSymmetryError.invalidRotation }
         var best = matrix
         var bestKey: [Double]?
         var angle = Double.pi
@@ -139,7 +140,8 @@ public struct CrystalOrientationSymmetry: Sendable {
     public func disorientation(from a: simd_double3x3, to b: simd_double3x3) throws ->
         (matrix: simd_double3x3, angleRad: Double) {
         for m in [a, b] {
-            guard Self.isRotation(m) else { throw OrientationSymmetryError.invalidRotation }
+            guard Self.finite(m), Self.matrixGap(m.transpose * m, matrix_identity_double3x3) <= 1e-8,
+                  abs(simd_determinant(m) - 1) <= 1e-8 else { throw OrientationSymmetryError.invalidRotation }
         }
         let r = try reduce(b * a.transpose)
         return (r.matrix, Self.rotationAngle(r.matrix))
@@ -244,11 +246,11 @@ public struct CrystalOrientationSymmetry: Sendable {
         let length = simd_length(d)
         guard length.isFinite, length > 1e-15 else { throw OrientationSymmetryError.invalidDirection }
     }
-    /// Whether a matrix turns without stretching or mirroring, to 1e-8 in every element: what every function here asks for.
-    static func isRotation(_ m: simd_double3x3) -> Bool {
-        let square = m.transpose * m
-        for c in 0..<3 { for r in 0..<3 where !(abs(square[c][r] - (c == r ? 1 : 0)) <= 1e-8) { return false } }   // NaN is not <=
-        return abs(simd_determinant(m) - 1) <= 1e-8
+    private static func finite(_ m: simd_double3x3) -> Bool {
+        (0..<3).allSatisfy { c in (0..<3).allSatisfy { m[c][$0].isFinite } }
+    }
+    private static func matrixGap(_ a: simd_double3x3,_ b: simd_double3x3) -> Double {
+        (0..<3).flatMap { c in (0..<3).map { abs(a[c][$0]-b[c][$0]) } }.max()!
     }
     private static func precedes(_ a: [Double],_ b: [Double]) -> Bool {
         for (x,y) in zip(a,b) where abs(x-y)>1e-13 { return x<y }

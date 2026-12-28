@@ -146,15 +146,32 @@ import DiffractoOrientation
         #expect(throws: DecodingError.self) { try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: data) }
     }
 
-    /// What could not be a run is refused, on the pinned run: arrays that were made and never filled, numbers that are none, a mirrored
+    /// What could not be a run is refused, on the pinned run: a header whose parts do not fit together, arrays that were made and never filled, numbers that are none, a mirrored
     /// crystal, doubles that went through single precision, and a position that says two things. Mutations: each check taken out.
     @Test func whatNoRunHoldsIsRefused() throws {
         let header = try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(Self.header1.utf8))
-        func refusal(_ name: String, _ column: StructurePhaseMapping.Snapshot.Column) -> StructurePhaseMapping.Snapshot.RestoreError? {
-            let snapshot = StructurePhaseMapping.Snapshot(header: header, columns: Self.columns1.merging([name: column]) { $1 })
+        func refusal(_ change: (inout StructurePhaseMapping.Snapshot) -> Void) -> StructurePhaseMapping.Snapshot.RestoreError? {
+            var snapshot = StructurePhaseMapping.Snapshot(header: header, columns: Self.columns1)
+            change(&snapshot)
             do { _ = try StructurePhaseMapping(snapshot: snapshot, matrix: Self.matrix, candidates: [Self.copper, Self.beta]) } catch { return error }
             return nil
         }
+        func refusal(_ name: String, _ column: StructurePhaseMapping.Snapshot.Column) -> StructurePhaseMapping.Snapshot.RestoreError? {
+            refusal { $0.columns[name] = column }
+        }
+        // A header whose lists do not fit together would be read past their end.
+        #expect(refusal { _ in } == nil)
+        #expect(refusal { $0.header.structureFingerprints.removeLast() } == .malformed("the phase list"))
+        #expect(refusal { $0.header.reflectionCounts.removeLast() } == .malformed("the phase list"))
+        #expect(refusal { $0.header.excitationSlabsInvAngstrom.removeLast() } == .malformed("the phase list"))
+        #expect(refusal { $0.header.relationshipCounts.removeLast() } == .malformed("the phase list"))
+        #expect(refusal { $0.header.relationshipCounts[0] = -1 } == .malformed("the phase list"))
+        #expect(refusal { $0.header.phaseNames = ["Al"] } == .malformed("the phase list"))
+        #expect(refusal { $0.header.regularizedPositionCount = -1 } == .malformed("the number of regularized positions"))
+        #expect(refusal { ($0.header.width, $0.header.height) = (.max, 2) } == .malformed("the scan size"))
+        #expect(refusal { $0.header.matrixDistortion?.affine = [1, 0] } == .malformed("the matrix distortion"))
+        #expect(refusal { $0.header.matrixDistortion?.affine = [1, 2, 2, 4] } == .malformed("the matrix distortion"))
+        #expect(refusal { $0.header.matrixDistortion?.pairCount = -1 } == .malformed("the matrix distortion"))
         for name in ["matrix.orientation", "verdict.orientation", "free_search.orientation", "relationship.relation", "relationship.variant"] {
             guard case .float64(let good)? = Self.columns1[name] else { Issue.record("\(name)"); continue }
             #expect(refusal(name, .float64(good)) == nil)
@@ -229,7 +246,7 @@ import DiffractoOrientation
         "matrix.template": .int32([3, 4, 5, -1]), "matrix.euler": .float32([0.5, 0.25, 0.125, 1.5, 1.25, 1.125, 2.5, 2.25, 2.125, 0, 0, 0]),
         "matrix.in_plane_angle": .float32([0.0625, 0.1875, 0.3125, 0]), "matrix.score": .float32([0.875, 0.75, 0.625, 0]),
         "matrix.second_score": .float32([0.8125, 0.6875, 0.5625, 0]), "matrix.phase_id": .int32([0, 1, 2, -1]),
-        "matrix.symmetry_disorientation": .float32([0.03125, 0.09375, 0.15625, 0]), "matrix.mirrored": .uint8([0, 1, 1, 0]),
+        "matrix.symmetry_disorientation": .float32([0.03125, 0.09375, 0.15625, 0]), "matrix.mirrored": .uint8([1, 0, 1, 0]),
         "matrix.orientation_present": .uint8([1, 1, 0, 0]), "matrix.orientation": .float64(nine(10) + nine(11)),
         "residual.count": .int32([1, 2, 0, 0]), "residual.position": .float32([1, 2, 3, 4, 5, 6]),
         "residual.removed": .int32([8, 9, 10, 0]), "residual.in_plane_correction": .float64([0.001, 0.002, 0.003, 0]),
@@ -290,7 +307,7 @@ import DiffractoOrientation
         #expect(matches.map(\.euler.phi2) == [0.125, 1.125, 2.125, 0] && matches.map(\.inPlaneAngle) == [0.0625, 0.1875, 0.3125, 0])
         #expect(matches.map(\.score) == [0.875, 0.75, 0.625, 0] && matches.map(\.secondScore) == [0.8125, 0.6875, 0.5625, 0])
         #expect(matches.map(\.symmetryDisorientationRad) == [0.03125, 0.09375, 0.15625, 0])
-        #expect(matches.map(\.mirrored) == [false, true, true, false])
+        #expect(matches.map(\.mirrored) == [true, false, true, false])
         #expect(run.matrixField.orientations == [Self.columnwise(10), Self.columnwise(11), nil, nil])
         #expect(run.residual.scan == [[SIMD2(1, 2)], [SIMD2(3, 4), SIMD2(5, 6)], [], []] && run.residual.removedCounts == [8, 9, 10, 0])
         #expect(run.residual.inPlaneCorrectionsRad == [0.001, 0.002, 0.003, 0])

@@ -88,10 +88,12 @@ extension StructurePhaseMapping {
             /// This kit computes another number of reflections from the structure than the kit that made the run. Only the
             /// number is compared: a kit that lists as many in another order or frame has to raise the schema version.
             case otherReflections(String)
-            /// A column is missing, has another length or type, or holds what no run writes: an unknown code, a phase that is not
-            /// there, an orientation or relation that is no rotation, a verdict and a reason that do not go together, or a result
-            /// at a position that was not run. Any other damaged number is not noticed: a file that can be damaged needs a checksum
-            /// of its own.
+            /// The header states what no run has (a scan or a phase list that does not fit together, a scale that is not positive, a
+            /// distortion that cannot be undone), or a column is missing, has another length or type, or holds what no run writes:
+            /// an unknown code, a negative count, a phase that is not there, an indexed position without an orientation, an
+            /// orientation or relation that is no rotation, a verdict and a reason that do not go together, or a result at a
+            /// position that was not run. Any other damaged number is not noticed: a file that can be damaged needs a checksum of
+            /// its own.
             case malformed(String)
             /// A structure is refused, as `mapFromStructures` would refuse it.
             case structure(ACOMError)
@@ -216,7 +218,7 @@ extension StructurePhaseMapping {
 
     // MARK: Writing
 
-    /// The run as stored data.
+    /// The run as stored data. A run made at a scale that is not positive, which indexes nothing, is not read back.
     public var snapshot: Snapshot {
         guard case .detectorPixels(let originX, let originY, let scale) = coordinates else {
             preconditionFailure("mapFromStructures reads detector pixels")
@@ -491,7 +493,7 @@ extension StructurePhaseMapping {
             for i in stride(from: 0, to: v.count, by: 9) {
                 let m = simd_double3x3(columns: (SIMD3(v[i], v[i + 1], v[i + 2]), SIMD3(v[i + 3], v[i + 4], v[i + 5]),
                                                  SIMD3(v[i + 6], v[i + 7], v[i + 8])))
-                guard CrystalOrientationSymmetry.isRotation(m) else { throw .malformed("\(name) holds a matrix that is no rotation") }
+                guard Misorientation.isRotation(m) else { throw .malformed("\(name) holds a matrix that is no rotation") }
                 out.append(m)
             }
             return out
