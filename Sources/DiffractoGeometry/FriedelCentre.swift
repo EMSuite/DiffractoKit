@@ -30,8 +30,8 @@ public struct FriedelCentreFit: Sendable, Equatable {
 
 public enum FriedelCentre {
     /// The centre of `pattern` from Friedel symmetry: py4DSTEM `get_origin_friedel` on one pattern, upsample_factor 1 (the
-    /// correlation peak refined by a three-point parabola on each axis). Use it where `PatternCentre.find` refuses: a
-    /// beam stop, a saturated or masked centre. `mask` (row-major, `width * height`) is true in the pattern and false under the
+    /// correlation peak refined by a three-point parabola on each axis). Use it where `PatternCentre.find` refuses, and
+    /// with a beam stop. A saturated or masked core is mostly found there already. `mask` (row-major, `width * height`) is true in the pattern and false under the
     /// beam stop; without one the blocked region simply counts as dark, which the reference says may fail with a large stop.
     ///
     /// Returns nil where the reference would give no usable number: an empty pattern or one under 2 x 2, a pixel count or

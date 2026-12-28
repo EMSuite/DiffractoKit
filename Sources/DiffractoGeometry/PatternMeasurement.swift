@@ -32,7 +32,7 @@ public enum PatternCentre {
     /// is a Bragg spot or an arc of the stop's rim, pixels from the centre. The region is accepted only when its centroid lies near the
     /// pattern's Friedel centre, `FriedelCentre.find` on the pattern above its median (non-finite pixels as 0); a visible beam is the
     /// symmetry centre and dominates that correlation, so the two agree. Near is a tenth of the region's radius, 2 px at least. Where the
-    /// pattern is dark at the centroid it is 0.5 px: the 3 x 3 mean there (finite pixels) is then at most a tenth of the way from the median
+    /// pattern is dark at the centroid it is 1 px: the 3 x 3 mean there (finite pixels) is then at most a tenth of the way from the median
     /// to the maximum, or has no finite pixel. That is the middle of a beam whose core is saturated to 0 or masked, or of the ring around a
     /// stop; a whole ring has its centre in the right place, and one cut by the stop's arm has its centroid pixels away.
     ///
@@ -114,8 +114,9 @@ public enum PatternCentre {
     /// The same as a share of the radius of the region above half height.
     static let friedelAgreementShare = 0.1
 
-    /// The same for a region that is dark in its middle.
-    static let friedelAgreementOfDarkMiddlePixels = 0.5
+    /// The same for a region that is dark in its middle. A core that is not centred on the beam (a mask placed by hand) moves the centroid
+    /// and the Friedel centre by different amounts, up to about a pixel; a ring cut by a stop's arm differs by more.
+    static let friedelAgreementOfDarkMiddlePixels = 1.0
 
     /// How bright the pattern must be at the centre found, as a share of the way from its median to its brightest 3 x 3 mean.
     static let leastMiddleShare = 0.1

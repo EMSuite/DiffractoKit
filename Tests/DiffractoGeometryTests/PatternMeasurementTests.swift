@@ -101,6 +101,20 @@ struct PatternMeasurementTests {
         }
     }
 
+    /// The same with a core that is not centred on the beam, as a mask placed by hand. The centroid is then up to about a pixel off.
+    /// Mutation: 0.5 px as the tolerance of a dark middle (all four are refused).
+    @Test func aBeamWithACoreBesideItsCentreIsFound() throws {
+        let cy = 121.3, cx = 137.8
+        for (core, radius, shift) in [(Double.nan, 2.0, 0.8), (.nan, 4, 0.4), (0, 4, 0.4), (0, 5, 0.4)] {
+            let p = Self.pattern(n: 256) { y, x in
+                let r2 = (y - cy) * (y - cy) + (x - cx) * (x - cx)
+                return hypot(y - cy - shift, x - cx) <= radius ? core : 40 + 9000 * exp(-r2 / 50)
+            }
+            let fit = try #require(PatternCentre.find(pattern: p), "core \(core), radius \(radius)")
+            #expect(hypot(fit.row - cy, fit.column - cx) < 0.7, "core \(core), radius \(radius): \(fit)")
+        }
+    }
+
     /// A stop off the beam's centre whose shadow glows: the crescent beside it is lit at its centroid, which lies pixels from the centre.
     /// Mutation: half the radius as the tolerance of a lit middle.
     @Test func aCrescentBesideABeamStopIsNotTheBeam() {

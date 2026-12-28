@@ -482,7 +482,8 @@ against Python is in `docs/benchmarks.md`.
   listed for P4_2/m, or another origin) when the file states no Hall symbol, since the kit has no table from a number or
   Hermann-Mauguin symbol to operations.
 - **Beam centre for a blocked beam.** `FriedelCentre.find(pattern:mask:)` is py4DSTEM's `get_origin_friedel` at upsample
-  factor 1; `PatternCentre.find` refuses a blocked beam. A two-beam pattern with one reflection stronger than about half the
+  factor 1. `PatternCentre.find` refuses a beam stop's cut ring, and answers a beam that a stop covers only in part with the centroid of
+  what is left, pixels off. A two-beam pattern with one reflection stronger than about half the
   beam and a weak opposite may be refused although the beam is visible.
 - **Ring fit.** About 5 s at R 600 px with a ±90 px band on 2048² (py4DSTEM 13 s on one thread), about 145 ms a pass at
   680 000 pixels. A neighbouring ring's tail inside the annulus biases the radius by the gap in ring sigmas (Au {111},
