@@ -31,10 +31,13 @@ public enum PatternCentre {
     /// A blocked or masked beam (a beam stop, with or without its arm) is refused, not answered: there the brightest region is a Bragg
     /// spot or an arc of the stop's rim, pixels from the centre. The region is accepted only when its centroid lies within half its
     /// radius (at least 2 px) of the pattern's Friedel centre, `FriedelCentre.find` on the pattern above its median (non-finite pixels
-    /// as 0); a visible beam is the symmetry centre and dominates that correlation, so the two agree. Two cases follow from the rule:
-    /// a pattern with one reflection whose integrated intensity is more than about half the beam's, and a weak opposite (two-beam
-    /// conditions), may be refused although the beam is visible; and a stop whose bright rim is a whole ring returns the ring's centre,
-    /// which is the right centre, with `beamRadiusPixels` and `areaPixels` describing the ring. Where this refuses, use
+    /// as 0); a visible beam is the symmetry centre and dominates that correlation, so the two agree. The pattern must also be lit at
+    /// that centroid: the 3 x 3 mean there (finite pixels) more than a tenth of the way from the median to the maximum. A stop's
+    /// shadow lies at the median or below, a CBED disc dark with fringes in its middle above. This refuses the bright ring around a
+    /// stop, whose centroid the stop's arm pulls pixels off the centre, inside the Friedel tolerance of so wide a region. It refuses a
+    /// whole ring too, though that one's centre is right: nothing in the region tells the two apart. One case follows from the Friedel
+    /// rule: a pattern with one reflection whose integrated intensity is more than about half the beam's, and a weak opposite (two-beam
+    /// conditions), may be refused although the beam is visible. Where this refuses, use
     /// `FriedelCentre.find` (with the stop's mask when there is one), or a ring fit about a start centre, `RingCalibration.fitRing`.
     /// The check builds an FFT plan and runs a forward and an inverse complex transform on the pattern zero-padded to twice its size.
     public static func find(pattern: DiffractionPattern, minimumContrastMADs: Double = 20) -> PatternCentreFit? {
@@ -84,6 +87,9 @@ public enum PatternCentre {
         guard sum > 0 else { return nil }
         let row = sr / sum, column = sc / sum
         let radius = (Double(members.count) / Double.pi).squareRoot()
+        // A beam is lit in its middle; the ring around a beam stop is not.
+        let middle = finiteMean(pattern, aroundRow: Int(row.rounded()), column: Int(column.rounded()))
+        guard let middle, middle > median + leastMiddleShare * (best - median) else { return nil }
         // The unscattered beam is the pattern's Friedel (point-reflection) centre, and while it is visible and stronger than
         // twice any one beam-spot product it dominates the Friedel correlation, so the two agree to a fraction of a pixel. A
         // brightest region that is not the symmetry centre is a Bragg spot or a beam stop's rim: refuse it. The check sees the
@@ -100,6 +106,21 @@ public enum PatternCentre {
     /// (half the beam radius when that is larger). `FriedelCentre` is half-pixel resolved with a parabola, so it agrees with a
     /// visible beam well inside this; a blocked beam's brightest feature lies one spot spacing or one stop radius away.
     static let friedelAgreementPixels = 2.0
+
+    /// How bright the pattern must be at the centre found, as a share of the way from its median to its brightest 3 x 3 mean.
+    static let leastMiddleShare = 0.1
+
+    /// The mean of the finite pixels of the 3 x 3 square about a pixel, those outside the pattern left out; nil with none.
+    static func finiteMean(_ pattern: DiffractionPattern, aroundRow row: Int, column: Int) -> Double? {
+        var sum = 0.0, count = 0.0
+        for y in max(row - 1, 0) ... min(row + 1, pattern.height - 1) {
+            for x in max(column - 1, 0) ... min(column + 1, pattern.width - 1) {
+                let v = Double(pattern.pixels[y * pattern.width + x])
+                if v.isFinite { sum += v; count += 1 }
+            }
+        }
+        return count > 0 ? sum / count : nil
+    }
 }
 
 /// A radial profile: the mean intensity at each radius about a centre.

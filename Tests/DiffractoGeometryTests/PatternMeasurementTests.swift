@@ -52,6 +52,33 @@ struct PatternMeasurementTests {
         #expect(abs(fit.row - cy) < 0.05 && abs(fit.column - cx) < 0.05, Comment(rawValue: "\(fit)"))
     }
 
+    /// A beam stop of radius 18 px over a ring pattern, with its arm (half-width 9 px) and without (#296). With the arm the brightest
+    /// region is a cut ring: its centroid is 2.9 px off, inside the Friedel tolerance of half its 17 px radius. The stop alone leaves
+    /// a whole ring, refused as well. A disc whose middle is dark, but above the background, is a beam and is found.
+    /// Mutation: the brightness at the centroid not read (the first two come back as centres).
+    @Test func theRingAroundABeamStopIsNotTheBeam() throws {
+        let cy = 150.0, cx = 170.0
+        for hasArm in [true, false] {
+            let p = Self.pattern(n: 320) { y, x in
+                let r = ((y - cy) * (y - cy) + (x - cx) * (x - cx)).squareRoot()
+                if r < 18 || (hasArm && abs(y - cy) < 9 && x > cx) { return 20 }
+                let inner: Double = 3000 * exp(-(r - 34) * (r - 34) / 4.5)
+                let outer: Double = 1500 * exp(-(r - 39.27) * (r - 39.27) / 4.5)
+                return 60 + inner + outer
+            }
+            #expect(PatternCentre.find(pattern: p) == nil, "arm: \(hasArm)")
+        }
+        let dark = Self.pattern(n: 320) { y, x in
+            let r = ((y - cy) * (y - cy) + (x - cx) * (x - cx)).squareRoot()
+            let share: Double = min(r / 14, 1)
+            let disc: Double = 8000 / (1 + exp((r - 18) / 0.8))
+            let dip: Double = 0.3 + 0.7 * share * share
+            return 100 + disc * dip
+        }
+        let fit = try #require(PatternCentre.find(pattern: dark))
+        #expect(abs(fit.row - cy) < 0.05 && abs(fit.column - cx) < 0.05, "\(fit)")
+    }
+
     @Test func noBeamNoCentre() {
         // pure noise, a beam at the edge, and a pattern whose brightest region is a ring (the beam stop case)
         #expect(PatternCentre.find(pattern: Self.pattern(noise: 0.05) { _, _ in 100 }) == nil)
