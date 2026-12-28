@@ -22,10 +22,12 @@ import DiffractoOrientation
 
         var phases: [PhaseVariantSet] { [PhaseVariantSet(candidate: pair.candidate, relationships: [relationship])] }
 
-        func match(_ peaks: [SIMD2<Double>], phases: [PhaseVariantSet]? = nil) -> PhaseVariantMatch {
-            PhaseVectorMatcher.matchVariants(
+        func match(_ peaks: [SIMD2<Double>], phases: [PhaseVariantSet]? = nil, pairRadius: Double = 0.02) -> PhaseVariantMatch {
+            var settings = PhaseOrientationSearchSettings(reachInvAngstrom: PhaseVariantMatchingTests.reach)
+            settings.pairRadiusInvAngstrom = pairRadius
+            return PhaseVectorMatcher.matchVariants(
                 peaks: peaks, matrixOrientation: pair.matrix, matrixReflections: matrixReflections, phases: phases ?? self.phases,
-                settings: PhaseOrientationSearchSettings(reachInvAngstrom: PhaseVariantMatchingTests.reach),
+                settings: settings,
                 originX: PhaseVariantMatchingTests.origin, originY: PhaseVariantMatchingTests.origin,
                 invAngstromPerPixel: PhaseVariantMatchingTests.q)
         }
@@ -138,6 +140,15 @@ import DiffractoOrientation
         #expect(untaught.candidates.isEmpty && untaught.vectorCount == s.matrixSpots.count)
         let empty = s.match([SIMD2<Double>(Double(Self.origin), Double(Self.origin))])
         #expect(empty.candidates.isEmpty && empty.vectorCount == 0 && empty.ownVectorCount == 0)
+    }
+
+    /// Without a limit on the pair distance every vector is matched, and the count of the pattern's own vectors, which is taken
+    /// before there is a trial, finds no spot to pair them with. It trapped there.
+    @Test func anUnlimitedPairRadiusMatchesEverything() throws {
+        let s = try Self.setup()
+        let match = s.match(Self.pixels(s.matrixSpots + s.spots(0)), pairRadius: .infinity)
+        #expect(match.ownVectorCount > 0 && !match.candidates.isEmpty)
+        #expect(match.candidates.allSatisfy { $0.matchedCount == match.vectorCount && $0.matchedOwnCount == match.ownVectorCount })
     }
 
     /// The two entries of the call on a finished map: the planted scan, and the scan stretched by 3 % and mapped with the

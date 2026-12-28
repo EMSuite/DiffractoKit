@@ -277,14 +277,20 @@ public struct ACOMTemplateLibrary: Sendable {
                                 isCancelled: (@Sendable () -> Bool)? = nil,
                                 progress: (@Sendable (Double) -> Void)? = nil) throws(ACOMError)
         -> ACOMTemplateLibrary {
-        guard let laue = crystal.laueClass else { throw .noLaueClass }
+        guard let symmetry = orientationSymmetry(of: crystal) else { throw .noLaueClass }
         let list: KinematicReflectionList
         do { list = try crystal.kinematicReflections(kMax: kMax, retainingAll: false) }
         catch { throw .kinematics(error.description) }
         let reflections = list.kept.map { ACOMReflection(g: $0.reflection.g, intensity: $0.structureFactor.intensity) }
-        let setting = PhaseModel.orientationSymmetry(of: crystal)?.threeBarMSetting ?? .threeBarOneM
-        return try generate(reflections: reflections, kMax: kMax, laueClass: laue, threeBarMSetting: setting, settings: settings,
+        return try generate(reflections: reflections, kMax: kMax, laueClass: symmetry.laueClass,
+                            threeBarMSetting: symmetry.threeBarMSetting ?? .threeBarOneM, settings: settings,
                             isCancelled: isCancelled, progress: progress)
+    }
+
+    /// The ``orientationSymmetry`` a library generated from `crystal` has; nil when its Laue class is undetermined.
+    static func orientationSymmetry(of crystal: CrystalStructure) -> CrystalOrientationSymmetry? {
+        guard let laue = crystal.laueClass else { return nil }
+        return CrystalOrientationSymmetry(laueClass: laue, setting: PhaseModel.orientationSymmetry(of: crystal)?.threeBarMSetting ?? .threeBarOneM)
     }
 
     private static func validate(_ s: ACOMTemplateSettings, kMax: Double) throws(ACOMError) {
