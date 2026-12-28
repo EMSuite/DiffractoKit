@@ -9,7 +9,8 @@
 //             `solverCandidates`, with hkl, scale and ties;
 //          3. every one of those starts, and its half turn about the beam, gets its in-plane turn and scale fitted to the spot
 //             positions (`ZoneAxisSolver.fit`), its tilt refined on the spot intensities (`ZoneAxisSolver.refineTilt`, S5b) and
-//             its positions fitted again. The best intensity agreement C wins.
+//             its positions fitted again. The best intensity agreement C wins; agreements
+//             within 1e-4 are equal and come in a fixed order, so that rounding does not choose.
 //        Look-alikes: a pattern can be its own mirror image where the crystal has no such mirror (the zero layer of a
 //        low-symmetry zone axis). The mirror is a half turn about an in-plane axis, a proper rotation, so the winner turned
 //        about each of the pattern's candidate mirror lines (along and across its innermost spots) is fitted and refined too.
@@ -59,7 +60,8 @@ public struct IndexedOrientation: Sendable, Equatable {
         case lookAlike
     }
 
-    /// The full orientation (py4DSTEM's convention, ``CrystalOrientation``).
+    /// The full orientation (py4DSTEM's convention, ``CrystalOrientation``). Of the descriptions the crystal's Laue group makes equivalent it is the one
+    /// whose beam direction lies nearest [1 2 3] of the crystal frame, so a cubic zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2].
     public let orientation: CrystalOrientation
     /// The measured |q| over the predicted |g| (1 = the calibration is exact).
     public let scale: Double
@@ -77,11 +79,12 @@ public struct IndexedOrientation: Sendable, Equatable {
 
 /// The answer for one pattern.
 public struct PatternOrientationResult: Sendable, Equatable {
-    /// The orientation of the best intensity agreement. With a stretch, of those whose positions gain enough by it: an alternative can then
+    /// The orientation of the best intensity agreement. Where several agree equally (within 1e-4) the first in a fixed order, which is a convention: the
+    /// others are `alternatives` and just as likely. With a stretch, of those whose positions gain enough by it: an alternative can then
     /// agree better on the intensities and explain fewer spots.
     public let best: IndexedOrientation
     /// Orientations more than 1° from `best` and from each other whose agreement is within the margin of the best (`TiltSettings.ambiguityMargin`,
-    /// and `Settings.stretchMargin` for a zone axis under another stretch), or above it with a stretch: the pattern cannot tell them apart.
+    /// and `Settings.stretchMargin` for a zone axis under another stretch), or above it (by at most 1e-4, or more with a stretch): the pattern cannot tell them apart.
     /// Empty when the answer is unique.
     public let alternatives: [IndexedOrientation]
     /// The zone-axis solver's own answer (verdict, ties, refusal) for the same spots, `best`'s stretch taken out of them where it has one.
@@ -213,7 +216,7 @@ public struct PatternOrientation: Sendable {
         }
         // 3. each start and its half turn: positions, tilt, positions
         var refined = starts.flatMap { refine($0.0, scale: $0.1, source: $0.2, q: q, intensity: intensity) }
-        guard let first = refined.max(by: { $0.agreement < $1.agreement }) else { return nil }
+        guard let first = ranked(refined).first else { return nil }
         for start in lookAlikeStarts(of: first, q: q) {
             refined += refine(start.orientation, scale: start.scale, source: .lookAlike, q: q, intensity: intensity)
         }
@@ -321,8 +324,9 @@ public struct PatternOrientation: Sendable {
         return out
     }
 
-    /// Of the crystal's equivalent descriptions of one orientation, the one whose beam direction lies nearest [1 2 3] of the Cartesian crystal frame, so a cubic
-    /// zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2]; the lab x direction decides where several share it. The higher `score` comes first in a tie.
+    /// Of the descriptions of one orientation that the crystal's Laue group makes equivalent (a kinematic pattern shows no more), the one whose beam
+    /// direction lies nearest [1 2 3] of the Cartesian crystal frame, so a cubic zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2]; the lab
+    /// x direction decides where several share it. The higher `score` comes first in a tie.
     /// It is a convention: the pattern does not tell these apart.
     private func standard(_ orientation: CrystalOrientation) -> (orientation: CrystalOrientation, score: Double) {
         let beam = simd_normalize(SIMD3(1.0, 2, 3)), across = simd_normalize(SIMD3(3.0, -1.4, 0.6))

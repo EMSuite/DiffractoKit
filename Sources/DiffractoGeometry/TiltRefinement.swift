@@ -96,12 +96,14 @@ extension ZoneAxisSolver {
             agreement(Self.tilting(m0, by: t), scale: scale, spots: spots, qn: qn, a: a, power: settings.intensityPower)
         }
         let n = Int((settings.reach / settings.step).rounded())
+        // On an exact zone axis a tilt and its opposite agree to the last digits: the first on the grid stays, whichever way the last digit rounds.
+        let rounding = 1e-9
         var best = (value: -2.0, tilt: SIMD2<Double>(0, 0))
         for i in -n...n {
             for k in -n...n where (Double(i * i + k * k)).squareRoot() <= Double(n) {
                 let t = SIMD2(Double(i), Double(k)) * settings.step
                 let v = c(t)
-                if v > best.value { best = (v, t) }
+                if v > best.value + rounding { best = (v, t) }
             }
         }
         for fine in [settings.step / 5, settings.step / 25] {
@@ -110,7 +112,7 @@ extension ZoneAxisSolver {
                 for k in -5...5 {
                     let t = centre + SIMD2(Double(i), Double(k)) * fine
                     let v = c(t)
-                    if v > best.value { best = (v, t) }
+                    if v > best.value + rounding { best = (v, t) }
                 }
             }
         }

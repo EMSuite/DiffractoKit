@@ -35,7 +35,6 @@ import DiffractoOrientation
         return (kept.map(\.position), kept.map(\.intensity))
     }
 
-    /// The smallest angle from the truth over the best and its alternatives (radians; the half turn about the beam counts).
     private static let indium: PatternOrientation = {
         let sites = [SIMD3(0.0, 0, 0), SIMD3(0, 0.5, 0.5), SIMD3(0.5, 0, 0.5), SIMD3(0.5, 0.5, 0)].map { AtomSite(z: 49, fractional: $0) }
         let crystal = CrystalStructure.detectingSymmetry(cell: UnitCell(a: 4.599, b: 4.599, c: 4.947, alphaDeg: 90, betaDeg: 90, gammaDeg: 90),
@@ -43,6 +42,18 @@ import DiffractoOrientation
         return try! PatternOrientation(structure: crystal, volts: 200_000)
     }()
 
+    /// Alpha-quartz: trigonal, two elements, nine atoms.
+    private static let quartz: PatternOrientation = {
+        let silicon = [SIMD3(0.47, 0, 1.0 / 3), SIMD3(0, 0.47, 2.0 / 3), SIMD3(0.53, 0.53, 0)]
+        let oxygen = [SIMD3(0.4133, 0.2672, 0.4521), SIMD3(0.7328, 0.1461, 0.7854), SIMD3(0.8539, 0.5867, 0.1188),
+                      SIMD3(0.2672, 0.4133, 0.5479), SIMD3(0.1461, 0.7328, 0.2146), SIMD3(0.5867, 0.8539, 0.8812)]
+        let sites = silicon.map { AtomSite(z: 14, fractional: $0) } + oxygen.map { AtomSite(z: 8, fractional: $0) }
+        let crystal = CrystalStructure.detectingSymmetry(cell: UnitCell(a: 4.913, b: 4.913, c: 5.405, alphaDeg: 90, betaDeg: 90, gammaDeg: 120),
+                                                         sites: sites, conventional: false)
+        return try! PatternOrientation(structure: crystal, volts: 200_000)
+    }()
+
+    /// The smallest angle from the truth over the best and its alternatives (radians; the half turn about the beam counts).
     private static func error(_ r: PatternOrientationResult, _ truth: CrystalOrientation) -> (best: Double, any: Double) {
         let solver = indexer.solver
         let best = solver.angle(between: r.best.orientation, and: truth, includingHalfTurn: false)
@@ -182,6 +193,25 @@ import DiffractoOrientation
         }
     }
 
+    /// The same on an exact zone axis with few spots, where a tilt and its opposite agree to the last digits: the best orientation and the number of
+    /// alternatives do not depend on rounding (alpha-quartz).
+    @Test(arguments: [(SIMD3(0, 1, 1), 26), (SIMD3(1, 1, 0), 20), (SIMD3(1, 1, 0), 10)])
+    func anExactZoneAxisGivesOneAnswer(_ zone: SIMD3<Int>, _ count: Int) throws {
+        let solver = Self.quartz.solver
+        let truth = try CrystalOrientation(zoneAxis: zone, inPlaneAngle: 0, cell: solver.structure.cell)
+        let p = try SpotPattern.simulate(solver.structure, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(count)
+        func index(_ change: Double) throws -> PatternOrientationResult {
+            let spots = p.enumerated().map { $0.element.position + change * SIMD2(sin(Double($0.offset + 1)), cos(3 * Double($0.offset))) }
+            return try #require(Self.quartz.index(spots: spots, intensities: p.map(\.intensity)))
+        }
+        let first = try index(0)
+        for change in [1e-12, -1e-12, 2e-12, 3e-12, -3e-12] {
+            let again = try index(change)
+            #expect(solver.angle(between: first.best.orientation, and: again.best.orientation, includingHalfTurn: false) <= 0.1 * Self.degree)
+            #expect(again.alternatives.count == first.alternatives.count)
+        }
+    }
+
     /// An orientation comes back in the description whose beam is nearest [1 2 3], with the spots' indices in the same one: [1 1 0], [0 -1 1] and [0 1 1]
     /// of a cubic crystal all read [0 1 1].
     @Test(arguments: [SIMD3(1, 1, 0), SIMD3(0, -1, 1), SIMD3(0, 1, 1)])
@@ -212,7 +242,7 @@ import DiffractoOrientation
         let p = try SpotPattern.simulate(crystal, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(40)
         let stretch = PatternStretch(ratio: ratio, axisRad: axis).applying
         let r = try #require(indexer.index(spots: p.map { stretch * $0.position }, intensities: p.map(\.intensity), stretchLimit: 0.08))
-        // On [1 1 1] the crystal turned half about the beam, its tilt reversed, gives the same pattern: either may come first.
+        // On [1 1 1] the crystal turned half about the beam, its tilt reversed, gives the same pattern. Which comes first is a convention, not the truth.
         let off = ([r.best] + r.alternatives.filter { $0.agreement >= r.best.agreement - 1e-4 })
             .map { indexer.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) }.min() ?? .infinity
         #expect(off <= 2 * Self.degree, "\(zone): best \(r.best.positions.zoneAxis), \(off / Self.degree)° off, \(r.alternatives.count) alternatives")
