@@ -56,6 +56,14 @@ public struct LearnedOrientationRelationship: Sendable {
         }
         self.variants = merged
     }
+
+    /// A stored relationship, its variants as they were counted (`StructurePhaseMapping.Snapshot`).
+    init(relation: simd_double3x3, positionCount: Int, spreadRad: Double, variants: [simd_double3x3]) {
+        self.relation = relation
+        self.positionCount = positionCount
+        self.spreadRad = spreadRad
+        self.variants = variants
+    }
 }
 
 /// A phase and the relationships it was found to take: what the second pass looks for.
