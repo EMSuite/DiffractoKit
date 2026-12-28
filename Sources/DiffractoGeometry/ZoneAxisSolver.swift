@@ -208,7 +208,7 @@ public struct ZoneAxisSolver: Sendable {
     /// One member of each orbit under the proper rotations (the lexicographically largest hkl).
     let canonical: [Bool]
     /// The crystal's proper rotations in its Cartesian frame.
-    let rotations: [simd_double3x3]
+    package let rotations: [simd_double3x3]
 
     /// The solver for `structure` at `volts` (200 kV is 200_000), with the reflections up to `kMax` Å⁻¹ (they must reach
     /// past the longest measured spot).

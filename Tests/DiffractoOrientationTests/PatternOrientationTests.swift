@@ -169,8 +169,8 @@ import DiffractoOrientation
         let p = try SpotPattern.simulate(crystal, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(40)
         let stretch = PatternStretch(ratio: ratio, axisRad: axis).applying
         let r = try #require(indexer.index(spots: p.map { stretch * $0.position }, intensities: p.map(\.intensity), stretchLimit: 0.08))
-        // On indium [111] the truth and an orientation 74.5° away agree equally, to the last spot and intensity: which one comes first is
-        // rounding. Then both are named, and the answer is flagged.
+        // On indium [111] the truth and its half turn about the beam, tilted the other way, agree equally to the last spot and intensity: a
+        // zero layer cannot tell them apart, and the crystal's symmetry does not relate them (74.5°). Both are named, and the answer is flagged.
         let named = r.isFlagged() ? [r.best] + r.alternatives : [r.best]
         let right = named.first { indexer.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) <= 2 * Self.degree }
         let off = indexer.solver.angle(between: r.best.orientation, and: truth, includingHalfTurn: false)

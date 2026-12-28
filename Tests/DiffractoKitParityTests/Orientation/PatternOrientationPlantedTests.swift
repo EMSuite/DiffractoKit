@@ -41,7 +41,7 @@ private enum Planted {
     }()
 
     /// (phase, set): the least answers that stand alone (no alternative) and are right, and the largest median error of the right
-    /// ones (degrees). Which of two orientations that agree equally comes first is rounding, so how often the best alone is right
+    /// ones (degrees). Which of two orientations that agree equally comes first is a convention, so how often the best alone is right
     /// is no bound: the truth must be among the named ones on every pattern instead. The counts are the kit's own (28 Dec 2026)
     /// less 3; the medians are the NumPy prototype's (0.14, 0.78, 0.10, 0.13, 0.11) half again.
     static let bounds: [String: (alone: Int, median: Double)] = [

@@ -83,7 +83,8 @@ public struct IndexedOrientation: Sendable, Equatable {
 
 /// The answer for one pattern.
 public struct PatternOrientationResult: Sendable, Equatable {
-    /// The orientation of the most evidence (`IndexedOrientation.evidence`). With a stretch, of those whose positions gain enough by it.
+    /// The orientation of the most evidence (`IndexedOrientation.evidence`). With a stretch, of those whose positions gain enough by it. Where
+    /// orientations fit equally, which one is `best` follows from the crystal's axes, not from the pattern: the others are `alternatives`.
     public let best: IndexedOrientation
     /// Orientations more than 1° from `best` and from each other whose evidence is within the margin of the best (`TiltSettings.ambiguityMargin`,
     /// and `Settings.stretchMargin` for a zone axis under another stretch), or above it with a stretch: the pattern cannot tell them apart.
@@ -220,14 +221,11 @@ public struct PatternOrientation: Sendable {
         }
         // 3. each start and its half turn: positions, tilt, positions
         var refined = starts.flatMap { refine($0.0, scale: $0.1, source: $0.2, q: q, intensity: intensity) }
-        guard let first = refined.max(by: { $0.evidence < $1.evidence }) else { return nil }
+        guard let first = ranked(refined).first else { return nil }
         for start in lookAlikeStarts(of: first, q: q) {
             refined += refine(start.orientation, scale: start.scale, source: .lookAlike, q: q, intensity: intensity)
         }
-        // best first; equal ones keep their order (templates, solver, look-alikes)
-        refined = refined.enumerated().sorted { a, b in
-            a.element.evidence != b.element.evidence ? a.element.evidence > b.element.evidence : a.offset < b.offset
-        }.map(\.element)
+        refined = ranked(refined)
         let best = withSpread(refined[0], q: q, intensity: intensity)
         let distinct = 1 * Double.pi / 180
         var alternatives: [IndexedOrientation] = []
@@ -265,14 +263,12 @@ public struct PatternOrientation: Sendable {
         func isBetter(_ r: IndexedOrientation) -> Bool {
             r.positions.agreement >= floor && r.positions.matched > (plain?.best.positions.matched ?? 0)
         }
-        // Each zone and its half turn refined, the most evidence first; equal ones keep the order of the positions' agreement.
-        let refined = solver.stretchedZones(of: q, limit: limit).enumerated().flatMap { n, zone in
+        // Each zone and its half turn refined, the most evidence first.
+        let refined = ranked(solver.stretchedZones(of: q, limit: limit).enumerated().flatMap { n, zone in
             let undo = zone.stretch.removing
             return refine(zone.orientation, scale: zone.scale, source: .solver(n), q: q.map { undo * $0 }, intensity: intensity)
                 .map { with(zone.stretch, $0) }.filter(isBetter)
-        }.enumerated().sorted { a, b in
-            a.element.evidence != b.element.evidence ? a.element.evidence > b.element.evidence : a.offset < b.offset
-        }.map(\.element)
+        })
         guard let first = refined.first, let stretch = first.stretch else { return nil }
         // The winner's stretch once through every step, for the starts and look-alikes the zone alone does not have.
         let undo = stretch.removing, flat = q.map { undo * $0 }
@@ -306,6 +302,33 @@ public struct PatternOrientation: Sendable {
     }
 
     // MARK: - steps
+
+    /// The most evidence first. Where two orientations fit equally (the two half turns of a zero layer, a mirror of the pattern) their evidence
+    /// differs by rounding alone, which must not choose the answer: those within 1e-5 (3e-6 is the most seen on P59's patterns) are ordered by
+    /// `setting`, the greatest first. The same orientation from two starts keeps the better fit first.
+    private func ranked(_ candidates: [IndexedOrientation]) -> [IndexedOrientation] {
+        var rest = candidates.enumerated().sorted { a, b in
+            a.element.evidence != b.element.evidence ? a.element.evidence > b.element.evidence : a.offset < b.offset
+        }.map(\.element)[...]
+        var out: [IndexedOrientation] = []
+        while let top = rest.first {
+            let equal = rest.prefix { $0.evidence >= top.evidence - 1e-5 }
+            rest = rest.dropFirst(equal.count)
+            out += equal.map { (setting: setting($0.orientation), element: $0) }.enumerated().sorted { a, b in
+                a.element.setting != b.element.setting ? b.element.setting.lexicographicallyPrecedes(a.element.setting) : a.offset < b.offset
+            }.map(\.element.element)
+        }
+        return out
+    }
+
+    /// An orientation as numbers that its symmetry equivalents share and rounding does not move: of the crystal's equivalent settings the one whose
+    /// beam lies nearest the crystal's z axis, then x, then y, and then whose lab x axis does, in steps of 0.02 (about 1°).
+    private func setting(_ o: CrystalOrientation) -> [Int] {
+        solver.rotations.map { turn in
+            let m = turn * o.matrix, beam = m.columns.2, x = m.columns.0
+            return [beam.z, beam.x, beam.y, x.z, x.x, x.y].map { Int(($0 / 0.02).rounded()) }
+        }.max { $0.lexicographicallyPrecedes($1) } ?? []
+    }
 
     /// One start and its half turn about the beam, each: positions fitted, tilt refined, positions fitted again (kept when C
     /// does not drop). Both are returned: a start and its half turn can agree equally (a look-alike), and only the

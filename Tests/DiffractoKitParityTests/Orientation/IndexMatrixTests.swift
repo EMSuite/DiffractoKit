@@ -9,7 +9,7 @@
 //  Done when (the rule of PatternOrientationPlantedTests, docs/parity.md P45): wherever py4DSTEM's answer is within its 2°
 //  step of the truth, the kit's is too (the best, or a flagged alternative); no answer more than 2° off goes unflagged; and
 //  the truth is the best or an alternative on every pattern. How often it is the best is no measure: where it is an
-//  alternative the two agreements are equal but for rounding (the largest gap is 3e-6).
+//  alternative the two agreements are equal but for rounding (the largest gap is 3e-6), and a convention orders them.
 //  The same patterns stretched by a known 3.5 and 7 % (docs/parity.md P62) come back through `index(…, stretchLimit:)`.
 //
 
@@ -103,6 +103,26 @@ struct IndexMatrixTests {
         print("Index matrix \(name): \(counts.cases) cases, right \(counts.right) (unflagged \(counts.alone)) named \(counts.named) flagged \(counts.flagged), py4DSTEM right \(counts.py4DSTEMRight); median \(median)°, worst right \((errors.last ?? .nan) / degree)°")
         // the best, or an alternative that agrees as well, on every pattern
         #expect(counts.named == counts.cases)
+    }
+
+    /// The same pattern with its spots in another order and its intensities in another unit has the same first answer (within the 1° that makes two
+    /// orientations one), also where two fit equally (a zero layer and its half turn about the beam, whose evidence differs by rounding alone).
+    /// Red before: 92 of the 464 patterns gave another first answer, flagged, for one of three orders.
+    @Test(arguments: IndexMatrix.phases)
+    func theOrderOfTheSpotsChoosesNothing(_ name: String) throws {
+        let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
+        let indexer = try PatternOrientation(structure: IndexMatrix.structure(phase), volts: IndexMatrix.file.volts)
+        for n in stride(from: 0, to: phase.cases.count, by: 3) {
+            let (spots, intensities) = IndexMatrix.spots(phase.cases[n]), stretch = PatternStretch(ratio: 1.05, axisRad: 0.37 * Double(n)).applying
+            let r = try #require(indexer.index(spots: spots, intensities: intensities))
+            let again = try #require(indexer.index(spots: spots.reversed(), intensities: intensities.reversed().map { 3.7 * $0 }))
+            let off = indexer.solver.angle(between: r.best.orientation, and: again.best.orientation, includingHalfTurn: false) * 180 / .pi
+            #expect(off <= 1, "\(name) \(n): \(off)° apart")
+            guard n % 9 == 0, let s = indexer.index(spots: spots.map { stretch * $0 }, intensities: intensities, stretchLimit: 0.08) else { continue }
+            let t = try #require(indexer.index(spots: spots.reversed().map { stretch * $0 }, intensities: intensities.reversed(), stretchLimit: 0.08))
+            let apart = indexer.solver.angle(between: s.best.orientation, and: t.best.orientation, includingHalfTurn: false) * 180 / .pi
+            #expect(apart <= 1, "\(name) \(n) stretched: \(apart)° apart")
+        }
     }
 
     /// Two grains in one pattern (#312): the strongest 16, 24 or 40 spots of one with the strongest 6, 10 or 10 of another. The grain with more spots is

@@ -23,8 +23,8 @@
 //  predicted one, is at least `detectionMargin` times the weakest measured spot relative to the strongest measured one. At a
 //  low power the many weak predictions below the pattern's own detection limit would otherwise outweigh the strong ones. The
 //  margin, 16, is this kit's choice, the middle of 4 to 64: each of 4, 16 and 64 holds the kinematic planted sets (P44, P45),
-//  which 0 does not. On dynamical patterns (P65) it puts more answers within 2° than counting every prediction (382 of 478
-//  against 335) and leaves fewer wrong ones without a flag (32 against 65); those over 5° off stay about as many, and more
+//  which 0 does not. On dynamical patterns (P65) it puts more answers within 2° than counting every prediction (383 of 478
+//  against 340) and leaves fewer wrong ones without a flag (32 against 65); those over 5° off stay about as many, and more
 //  answers are flagged (279 against 224).
 //  Known limit: where the measured intensities span less than the margin, no missing spot counts at all, and the tilt rests on
 //  the measured spots alone. Weak patterns are like that: 37 of the 50 recorded nanowire patterns of P60.
