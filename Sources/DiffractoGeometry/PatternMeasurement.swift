@@ -115,7 +115,8 @@ public enum PatternCentre {
     static let friedelAgreementShare = 0.1
 
     /// The same for a region that is dark in its middle. A core that is not centred on the beam (a mask placed by hand) moves the centroid
-    /// and the Friedel centre by different amounts, up to about a pixel; a ring cut by a stop's arm differs by more.
+    /// and the Friedel centre by different amounts, up to about a pixel; a ring cut by the wide
+    /// arm of a stop differs by more. Beside an arm up to about 6 px wide the ring is answered, less than a pixel off.
     static let friedelAgreementOfDarkMiddlePixels = 1.0
 
     /// How bright the pattern must be at the centre found, as a share of the way from its median to its brightest 3 x 3 mean.
