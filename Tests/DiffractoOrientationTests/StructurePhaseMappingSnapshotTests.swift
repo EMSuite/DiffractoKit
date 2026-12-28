@@ -155,8 +155,8 @@ import DiffractoOrientation
     /// raw values of two verdicts or two reasons swapped, the matrices stored row by row, the Euler angles in another order.
     static let header1 = #"""
         {"schemaVersion": 1, "width": 4, "height": 1, "phaseNames": ["Al", "beta''"],
-         "structureFingerprints": ["e996c6a7cc622bcd5691751fd61cddebf76bb8d278911cc31ca55456bc9a038a",
-                                   "c3952ea1a82419ea10076691e856be61fd3766d1df27b416e288343c2ca438f3"],
+         "structureFingerprints": ["9d87e887dad054754984b9c651d6343077fba3219ecb764ee49c39d7b84280e5",
+                                   "bd6db934091b36c3c618848dd048632adfb2c242706cf37354c865ddee52b8eb"],
          "fingerprintVersion": 2, "reflectionCounts": [26, 342], "excitationSlabsInvAngstrom": [0.04],
          "settings": {"reachInvAngstrom": 0.75, "maximumVectorInvAngstrom": 0.7, "matrixToleranceInvAngstrom": 0.021,
                       "pairRadiusInvAngstrom": 0.022, "residualCutoffInvAngstrom": 0.06, "directBeamRadiusInvAngstrom": 0.14,
