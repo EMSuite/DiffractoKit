@@ -20,13 +20,17 @@
 //  seen when a measured ring lies within the tolerance. Precision = explained / measured, recall = seen / expected (1 when
 //  none is expected), agreement = their F1, as in the zone-axis solver's agreement with β = 1.
 //  SPOTS. Each candidate is solved with `ZoneAxisSolver` (its own window, tolerance and agreement); the numbers are its best
-//  candidate's.
-//  ORDER. Agreement, highest first; then (rings) the rings explained and the rms misfit or distance (spots), then the position in the input.
+//  candidate's. A real foil also shows reflections the structure forbids, reached by double diffraction (002 of silicon down
+//  [110]). They are no evidence against the phase: a spot the best orientation leaves unexplained counts in the recall when
+//  `DoubleDiffraction` puts a spot of the same crystal there, within the solver's tolerance. Without this a phase of a similar
+//  lattice that allows the reflection wins on a pattern of the true one (GaAs on silicon, once the scale may move by 3.5 %).
+//  ORDER. Agreement, highest first; then the rings or spots explained, the rms misfit or distance, the position in the input.
+//  Spots: within a tie the scale nearest 1 comes first, since the calibration as given is the best estimate there is.
 //  TIES. Rings: the best candidate not yet placed leads a tie, and every later candidate that one more ring of evidence
 //  (one more measured ring explained, or one more strong ring seen) would bring up to the leader's agreement joins it; a
 //  tie is listed together at its leader's place. One ring is the grain of the evidence: a pattern loses rings (a fifth in
 //  the planted set) and kinematic intensities only roughly say which rings are strong, so a lead of less than one ring is
-//  not a lead. Spots: the same explained count and an agreement within the solver's tie margin of the tie's first. With a
+//  not a lead. Spots: an agreement within the solver's tie margin of the tie's highest. With a
 //  free scale two phases with nearly equal lattices (Al and Au, 0.7 % apart) tie: positions cannot tell them apart,
 //  chemistry can.
 //
@@ -97,14 +101,19 @@ public enum PhaseFinder {
         public let candidate: Int
         /// Measured spots the best orientation explains, of `measured`.
         public let explained: Int
+        /// Further measured spots that only double diffraction within this crystal explains.
+        public let doubleDiffraction: Int
         public let measured: Int
-        /// The solver's agreement (F_β of recall and precision), 0 to 1.
+        /// The solver's agreement (F_β of recall and precision), 0 to 1, with the double-diffraction spots counted in the
+        /// recall; `best`'s own agreement when there are none.
         public let agreement: Double
         /// The solver's scale and rms distance of the explained spots (Å⁻¹).
         public let scale: Double
         public let rmsDistance: Double
         /// The best orientation; nil when the solver found none.
         public let best: ZoneAxisCandidate?
+        /// Candidates with the same tie number agree within the solver's tie margin of the tie's highest agreement and are
+        /// listed together, the scale nearest 1 first (so the first need not have the highest agreement); from 0 in rank order.
         public let tie: Int
         public let refusal: String?
     }
@@ -173,39 +182,73 @@ public enum PhaseFinder {
         guard spots.count >= 2, spots.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else {
             throw .invalidInput("a spot pattern needs two or more finite spots")
         }
-        var raw: [(candidate: Int, explained: Int, agreement: Double, scale: Double, rms: Double, best: ZoneAxisCandidate?,
-                   refusal: String?)] = []
+        var raw: [(candidate: Int, explained: Int, double: Int, agreement: Double, scale: Double, rms: Double,
+                   best: ZoneAxisCandidate?, refusal: String?)] = []
         for (index, structure) in candidates.enumerated() {
             do {
                 let solver = try ZoneAxisSolver(structure: structure, volts: volts, kMax: kMax, settings: solverSettings)
                 let best = solver.solve(spots).candidates.first
-                raw.append((index, best?.matched ?? 0, best?.agreement ?? 0, best?.scale ?? 1, best?.rmsDistance ?? 0, best, nil))
+                let double = try best.map { try doubleDiffraction(of: $0, solver: solver, spots: spots) } ?? 0
+                raw.append((index, best?.matched ?? 0, double, best.map { agreement(of: $0, double: double, solverSettings) } ?? 0,
+                            best?.scale ?? 1, best?.rmsDistance ?? 0, best, nil))
             } catch {
-                raw.append((index, 0, 0, 1, 0, nil, String(describing: error)))
+                raw.append((index, 0, 0, 0, 1, 0, nil, String(describing: error)))
             }
         }
         let order = raw.indices.sorted { a, b in
             let x = raw[a], y = raw[b]
             if (x.refusal == nil) != (y.refusal == nil) { return x.refusal == nil }
             if x.agreement != y.agreement { return x.agreement > y.agreement }
-            if x.explained != y.explained { return x.explained > y.explained }
+            let ex = x.explained + x.double, ey = y.explained + y.double
+            if ex != ey { return ex > ey }
             if x.rms != y.rms { return x.rms < y.rms }
             return x.candidate < y.candidate
         }
-        var scores: [SpotScore] = []
-        var tie = -1
-        var lead: (explained: Int, agreement: Double)? = nil
+        var ties: [[Int]] = []
         for i in order {
-            let r = raw[i]
-            if r.refusal != nil || lead == nil || r.explained != lead!.explained
-                || lead!.agreement - r.agreement > solverSettings.tieMargin {
-                tie += 1
-                lead = r.refusal == nil ? (r.explained, r.agreement) : nil
+            // a candidate that explains nothing never ties with one that explains something
+            if raw[i].refusal == nil, let lead = ties.last?.first, (raw[lead].explained > 0) == (raw[i].explained > 0),
+               raw[lead].agreement - raw[i].agreement <= solverSettings.tieMargin {
+                ties[ties.count - 1].append(i)
+            } else {
+                ties.append([i])
             }
-            scores.append(SpotScore(candidate: r.candidate, explained: r.explained, measured: spots.count, agreement: r.agreement,
-                                    scale: r.scale, rmsDistance: r.rms, best: r.best, tie: tie, refusal: r.refusal))
         }
-        return scores
+        return ties.enumerated().flatMap { tie, members in
+            // `order` decides between equal scales (the sort's offsets keep it)
+            members.enumerated().sorted { a, b in
+                let da = abs(raw[a.element].scale - 1), db = abs(raw[b.element].scale - 1)
+                return da != db ? da < db : a.offset < b.offset
+            }.map { _, i in
+                let r = raw[i]
+                return SpotScore(candidate: r.candidate, explained: r.explained, doubleDiffraction: r.double, measured: spots.count,
+                                 agreement: r.agreement, scale: r.scale, rmsDistance: r.rms, best: r.best, tie: tie, refusal: r.refusal)
+            }
+        }
+    }
+
+    // MARK: - Spots
+
+    /// The spots `best` leaves unexplained that lie on a double-diffraction spot of the same crystal, at its scale and within
+    /// the solver's tolerance.
+    private static func doubleDiffraction(of best: ZoneAxisCandidate, solver: ZoneAxisSolver, spots: [SIMD2<Double>])
+        throws(SpotPatternError) -> Int {
+        // the solver assigns the spots away from the direct beam, in the order given
+        let unexplained = zip(spots.filter { simd_length($0) > 0 }, best.assignments).filter { $0.1 == nil }.map(\.0)
+        guard !unexplained.isEmpty else { return 0 }
+        let added = try DoubleDiffraction.spots(simulator: solver.simulator, orientation: best.orientation, volts: solver.volts,
+                                                settings: solver.settings.pattern).added.map { best.scale * $0.position }
+        return unexplained.filter { q in
+            let radius = max(solver.settings.tolerance * simd_length(q), solver.settings.floor)
+            return added.contains { simd_distance($0, q) <= radius }
+        }.count
+    }
+
+    /// `best`'s agreement with `double` more spots explained.
+    private static func agreement(of best: ZoneAxisCandidate, double: Int, _ settings: ZoneAxisSolver.Settings) -> Double {
+        guard double > 0 else { return best.agreement }
+        let recall = Double(best.matched + double) / Double(best.assignments.count), b2 = settings.recallWeight * settings.recallWeight
+        return (1 + b2) * best.precision * recall / (b2 * best.precision + recall)
     }
 
     // MARK: - Rings

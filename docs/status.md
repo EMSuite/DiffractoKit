@@ -55,8 +55,8 @@ Live:
   (`CrystalStructure.bonds`): metals show none; the table is generated from pymatgen's file.
 - Pattern geometry: ring and ellipse fits, calibration, zone axes, indexing; the ring-sequence assignment of a known crystal,
   Δq from several rings, Δq from the spots of a crystal on a stated zone axis, which says what ruled out the other scales or
-  refuses a tie (`LinearScale.estimateOnZoneAxis`, #289), and the single-pattern beam centre (`PatternCentre.find` refuses a blocked beam; `FriedelCentre`
-  finds the centre of a pattern with one), radial profile and spot refinement.
+  refuses a tie (`LinearScale.estimateOnZoneAxis`, #289), and the single-pattern beam centre (`PatternCentre.find`, for a visible beam; `FriedelCentre`
+  finds the centre of a pattern with a beam stop), radial profile and spot refinement.
 - The spots of one pattern (`PatternSpots`): py4DSTEM's `get_maxima_2D` exactly, then a radial background, the beam left
   out and each spot refined.
 - The spot pattern of a structure at any orientation and voltage (`SpotPattern`): py4DSTEM's kinematic pattern, every spot
@@ -115,7 +115,7 @@ Live:
   (beta'', theta' and T1 in Al: 12, 3 and 4).
 - The phase finder (`PhaseFinder`): candidate phases ranked on one ring or spot pattern by the numbers ring indexing and
   the zone-axis solver already compute, with ties where the pattern cannot tell phases apart; ranked evidence, never a
-  verdict.
+  verdict. On spots a phase's own double-diffraction spots do not count against it.
 
 Since 0.21.0: 0.22.0 adds the Materials Project search with the user's own key, extended XYZ and POSCAR atom models, the
 CIF writer and the thickness from a two-beam CBED disc. What each version changed, with the migration notes: `CHANGELOG.md`.

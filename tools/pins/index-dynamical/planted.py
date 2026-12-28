@@ -10,7 +10,8 @@ index-matrix) are kinematic: they fix the arithmetic, not how the answers hold u
   * the pattern: py4DSTEM's Bloch waves (`calculate_dynamical_structure_factors(200e3, "Lobato", k_max=3.0)`,
     `generate_dynamical_diffraction_pattern`) at 300 Angstrom, the beams of `generate_diffraction_pattern(
     sigma_excitation_error=0.02, tol_intensity=0, k_max=1.5)`; static lattice, no absorption. Two conditions: a parallel
-    beam, and a 1 degree precession cone (the intensities of 16 beam directions added);
+    beam, and a 1 degree precession cone (the intensities of 16 beam directions added; beams out to
+    `tol_excitation_error_mult=3.5` instead of the default 3, because the cone brings further reflections to the sphere);
   * 000 dropped, spots below 1e-3 of the strongest dropped, the strongest 40 kept, a pattern of fewer than 6 left out;
     positions with Gaussian noise of 0.5 px (1 px = 0.00125 1/Angstrom); no noise on the intensities;
   * py4DSTEM's orientation: `orientation_plan(zone_axis_range='auto', accel_voltage=200e3)` and `match_orientations` at its

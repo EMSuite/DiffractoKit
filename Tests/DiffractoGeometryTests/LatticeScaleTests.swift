@@ -168,6 +168,47 @@ struct LatticeScaleTests {
         #expect(abs(found / Self.deltaQ - 0.5.squareRoot()) < 1e-6 && abs(prior / Self.deltaQ - 1) < 1e-6)
     }
 
+    /// A detector that finds the direct beam too, 0.3 px off the origin, with nothing said to be hidden: the answer, its
+    /// evidence, the refusal of a prior scale that fits the hidden net and the peak count are those without the beam peak.
+    /// Mutation: only a peak exactly at the origin dropped (the evidence becomes `.absentReflections`, the refusal an answer).
+    @Test func theDirectBeamAmongThePeaksIsNotASpot() throws {
+        let al = CrystalPresets.aluminum, zone = ZoneAxis(0, 0, 1)
+        let beamPeak = Self.origin + SIMD2<Double>(0.3, 0)
+        let narrow = try Self.plant(al, zone, reach: 0.72).scan()
+        let clean = try Self.estimate(narrow, al, zone, unobserved: 0)
+        let r = try Self.estimate(narrow.map { $0 + [beamPeak] }, al, zone, unobserved: 0)
+        #expect(r == clean && r.decidedBy == .innerReflections, "\(r.decidedBy)")
+
+        let hidden = try Self.plant(al, zone, reach: 1.0, without: Self.isTwoHundred).scan().map { $0 + [beamPeak] }
+        let refused = try Self.refusal(hidden, al, zone, unobserved: 0, prior: 0.0104)
+        guard case .priorDisagrees? = refused else { Issue.record("not refused: \(String(describing: refused))"); return }
+    }
+
+    /// The same beam further off, where it is kept as a peak: 0.8 px off with jitter (some of its peaks within 1 px, some not), 1.6
+    /// and 2.8 px off. No net explains it, so the scale, the evidence and the refusal stay.
+    /// Mutation: the innermost peak taken for the innermost spot (the evidence becomes `.absentReflections`, the refusal an answer).
+    @Test func aDirectBeamOffTheOriginChangesNoEvidence() throws {
+        let al = CrystalPresets.aluminum, zone = ZoneAxis(0, 0, 1)
+        let narrow = try Self.plant(al, zone, reach: 0.72).scan()
+        let hidden = try Self.plant(al, zone, reach: 1.0, without: Self.isTwoHundred).scan()
+        for (distance, jitter) in [(0.8, 0.4), (1.6, 0.2), (2.8, 0.2)] {
+            func withBeam(_ scan: [[SIMD2<Double>]]) -> [[SIMD2<Double>]] {
+                scan.enumerated().map { i, peaks in
+                    let turn = 2.4 * Double(i)
+                    return peaks + [Self.origin + SIMD2<Double>(distance + jitter * cos(turn), jitter * sin(turn))]
+                }
+            }
+            let r = try Self.estimate(withBeam(narrow), al, zone, unobserved: 0)
+            #expect(abs(r.invAngstromPerPixel / Self.deltaQ - 1) <= Self.relativeTolerance && r.decidedBy == .innerReflections,
+                    "\(distance) px: \(r.invAngstromPerPixel), \(r.decidedBy)")
+            let refused = try Self.refusal(withBeam(hidden), al, zone, unobserved: 0, prior: 0.0104)
+            guard case .priorDisagrees? = refused else {
+                Issue.record("\(distance) px, not refused: \(String(describing: refused))")
+                continue
+            }
+        }
+    }
+
     /// Two, then three, of the four {200} missing everywhere (a mask, a tilt): the one that is measured shows the family, so the
     /// scale stays. Mutation: a missing reflection counted although an equivalent is measured (three missing: √2 too small).
     @Test func someMissingInnerDisksDoNotMoveTheScale() throws {
