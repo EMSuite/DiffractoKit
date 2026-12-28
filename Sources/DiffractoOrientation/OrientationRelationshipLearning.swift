@@ -358,6 +358,51 @@ extension PhaseVectorMatcher {
                                                minimumSpecificReflections: Int = 1,
                                                allPeaks: [SIMD2<Double>]? = nil,
                                                countsSingleOwnVector: Bool = false) -> PhaseOrientationVerdict {
+        classifyAgainst(phases, placed: nil, peaks: peaks, removedCount: removedCount, matrixOrientation: matrixOrientation,
+                        settings: settings, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+                        matrixReflections: matrixReflections, matrixInPlaneCorrectionRad: matrixInPlaneCorrectionRad,
+                        matrixExcitationSlabInvAngstrom: matrixExcitationSlabInvAngstrom,
+                        matrixToleranceInvAngstrom: matrixToleranceInvAngstrom, minimumSpecificReflections: minimumSpecificReflections,
+                        allPeaks: allPeaks, countsSingleOwnVector: countsSingleOwnVector)
+    }
+
+    /// What the matrix and the phases predict at one matrix orientation: all of the classification that does not depend on
+    /// the disks, for a caller that classifies many patterns at one position.
+    struct PlacedVariants {
+        /// nil when the matrix's reflections are not known.
+        let matrixSpots: [SIMD2<Double>]?
+        /// Per phase, the variants that predict a spot.
+        let variants: [[VariantScorer.Placed]]
+
+        init(phases: [PhaseVariantSet], matrixOrientation: simd_double3x3, matrixReflections: [ACOMReflection]?,
+             matrixInPlaneCorrectionRad: Double = 0, matrixExcitationSlabInvAngstrom: Double = matrixRemovalSlabInvAngstrom) {
+            matrixSpots = matrixReflections.map {
+                let c = cos(matrixInPlaneCorrectionRad), s = sin(matrixInPlaneCorrectionRad)
+                return PhaseVectorMatcher.matrixSpots(reflections: $0, orientation: matrixOrientation,
+                                                      excitationSlabInvAngstrom: matrixExcitationSlabInvAngstrom)
+                    .map { SIMD2(c * $0.x - s * $0.y, s * $0.x + c * $0.y) }
+            }
+            variants = phases.map { set in
+                set.relationships.flatMap { relationship in
+                    relationship.variants.compactMap {
+                        VariantScorer.Placed(relation: $0, matrixOrientation: matrixOrientation, reflections: set.candidate.reflections,
+                                             excitationSlabInvAngstrom: set.candidate.excitationSlabInvAngstrom)
+                    }
+                }
+            }
+        }
+    }
+
+    /// ``classifyAgainstVariants(peaks:removedCount:matrixOrientation:phases:settings:originX:originY:invAngstromPerPixel:matrixReflections:matrixInPlaneCorrectionRad:matrixExcitationSlabInvAngstrom:matrixToleranceInvAngstrom:minimumSpecificReflections:allPeaks:countsSingleOwnVector:)``;
+    /// `placed`, when given, is what the other arguments place.
+    static func classifyAgainst(_ phases: [PhaseVariantSet], placed: PlacedVariants?,
+                                peaks: [SIMD2<Double>], removedCount: Int, matrixOrientation: simd_double3x3?,
+                                settings: PhaseOrientationSearchSettings,
+                                originX: Float, originY: Float, invAngstromPerPixel: Double,
+                                matrixReflections: [ACOMReflection]?, matrixInPlaneCorrectionRad: Double = 0,
+                                matrixExcitationSlabInvAngstrom: Double = matrixRemovalSlabInvAngstrom,
+                                matrixToleranceInvAngstrom: Double, minimumSpecificReflections: Int = 1,
+                                allPeaks: [SIMD2<Double>]?, countsSingleOwnVector: Bool) -> PhaseOrientationVerdict {
         var out = PhaseOrientationVerdict()
         let vectors = experimentalVectors(peaks: peaks, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                                           directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom,
@@ -370,12 +415,11 @@ extension PhaseVectorMatcher {
         }
         guard let matrixOrientation else { out.verdict = .notIndexed; return out }
 
-        struct Scored { var phase: Int; var orientation: simd_double3x3; var score: Double; var matched: Int; var spots: Int; var specific: Int; var ownVectors: Int; var ownMatched: Int }
-        let matrixSpotsHere: [SIMD2<Double>]? = matrixReflections.map {
-            let c = cos(matrixInPlaneCorrectionRad), s = sin(matrixInPlaneCorrectionRad)
-            return matrixSpots(reflections: $0, orientation: matrixOrientation, excitationSlabInvAngstrom: matrixExcitationSlabInvAngstrom)
-                .map { SIMD2(c * $0.x - s * $0.y, s * $0.x + c * $0.y) }
-        }
+        struct Scored { var phase: Int; var orientation: simd_double3x3; var score: Double; var matched: Int; var spots: Int; var specific: Int; var ownVectors: Int; var ownMatched: Int; var meanMatchedDistance: Double }
+        let placed = placed ?? PlacedVariants(phases: phases, matrixOrientation: matrixOrientation, matrixReflections: matrixReflections,
+                                              matrixInPlaneCorrectionRad: matrixInPlaneCorrectionRad,
+                                              matrixExcitationSlabInvAngstrom: matrixExcitationSlabInvAngstrom)
+        let matrixSpotsHere = placed.matrixSpots
         // Scored on every spot of the position when they are given and the matrix's spots are known: each variant is then the
         // phase's spots together with the matrix's.
         let onAllSpots = allPeaks != nil && matrixSpotsHere != nil
@@ -389,21 +433,18 @@ extension PhaseVectorMatcher {
         let scorer = VariantScorer(vectors: vectors, scoring: scoring, matrixSpots: matrixSpotsHere, onAllSpots: onAllSpots,
                                    pairRadiusInvAngstrom: settings.pairRadiusInvAngstrom, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom)
         var bestPerPhase: [Scored] = []
-        for (phase, set) in phases.enumerated() {
+        for (phase, variants) in placed.variants.enumerated() {
             var bestTrial: VariantScorer.Trial?
-            for relationship in set.relationships {
-                for variant in relationship.variants {
-                    guard let trial = scorer.trial(relation: variant, matrixOrientation: matrixOrientation, reflections: set.candidate.reflections,
-                                                   excitationSlabInvAngstrom: set.candidate.excitationSlabInvAngstrom) else { continue }
-                    if let known = bestTrial, !(trial.score < known.score) { continue }
-                    bestTrial = trial
-                }
+            for variant in variants {
+                let trial = scorer.trial(variant)
+                if let known = bestTrial, !(trial.score < known.score) { continue }
+                bestTrial = trial
             }
             if let best = bestTrial {
                 let evidence = scorer.evidence(for: best.spots)
                 bestPerPhase.append(Scored(phase: phase, orientation: best.orientation, score: best.score, matched: best.matched,
                                            spots: best.spots.count, specific: evidence.specific, ownVectors: evidence.ownVectors,
-                                           ownMatched: evidence.ownMatched))
+                                           ownMatched: evidence.ownMatched, meanMatchedDistance: evidence.meanMatchedDistance))
             }
         }
         guard var winner = bestPerPhase.first else {
@@ -429,6 +470,7 @@ extension PhaseVectorMatcher {
         if onAllSpots {
             out.matchedCount = winner.ownMatched
             out.survivingCount = winner.ownVectors
+            out.meanMatchedDistanceInvAngstrom = winner.meanMatchedDistance
             let enough = countsSingleOwnVector || winner.ownVectors > settings.directMatrixMaximumVectors
             out.verdict = winner.score > settings.residualCutoffInvAngstrom ? .notIndexed
                 : (winner.ownMatched >= out.requiredMatches && enough ? .indexed : .matrix)
