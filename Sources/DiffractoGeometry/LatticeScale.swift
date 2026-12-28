@@ -573,7 +573,9 @@ struct LatticeNetMatcher {
         // same |g| and |F|²) measured. Where one is, the crystal shows the family, and its other members are missing for a
         // reason that says nothing about the scale (a tilt, a mask, the detector's edge).
         let size = simd_length(map)
-        let innermostSpot = simd_length(spots[0]), outermostSpot = simd_length(spots[spots.count - 1])
+        // The innermost spot this net explains, not the innermost peak: a stray peak near the centre, or a direct beam further from
+        // the origin than a peak's tolerance, says nothing about how far in a reflection could have been recorded.
+        let innermostSpot = simd_length(found[0].spot), outermostSpot = simd_length(spots[spots.count - 1])
         let inside = innermostSpot - Self.tolerance(innermostSpot)
         let isHit = Set(hits)
         func hasMeasuredEquivalent(_ node: LatticeNode) -> Bool {
