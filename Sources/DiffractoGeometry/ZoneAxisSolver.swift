@@ -204,7 +204,7 @@ public struct ZoneAxisSolver: Sendable {
     let gLength: [Double]
     let intensity: [Double]
     /// One member of each orbit under the proper rotations (the lexicographically largest hkl).
-    private let canonical: [Bool]
+    let canonical: [Bool]
     /// The crystal's proper rotations in its Cartesian frame.
     let rotations: [simd_double3x3]
 

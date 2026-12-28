@@ -81,6 +81,9 @@ Live:
   pattern cannot decide (an alternative, or a tilt the intensities fix poorly). Checked beside py4DSTEM's own match on
   simulated foils with dynamical intensities: closer to the truth in the median, but with a parallel beam about one unflagged
   answer in four is still more than 2° off.
+  A pattern the detector stretches by a few percent (the projector's elliptical distortion) matches at no scale;
+  `index(spots:intensities:stretchLimit:)` measures the stretch on the spots, takes it out where that explains more, and
+  returns it (`PatternStretch`).
 - The thickness from the profile across a two-beam CBED disc (`TwoBeamThickness`): the whole profile fitted by the
   two-beam intensity with the extinction distance inside a window about the phase's structure-factor value, the fringe
   line as the cross-check, and both thicknesses when two fit equally; profiles with fewer than two minima a side are
