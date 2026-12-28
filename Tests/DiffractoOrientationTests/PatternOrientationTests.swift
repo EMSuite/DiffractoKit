@@ -155,7 +155,7 @@ import DiffractoOrientation
     /// wrong one; on indium (c/a 1.076) the right one. Where the intensities are close too, the other zone is named with the stretch it needs.
     @Test(arguments: [(26, SIMD3(1, 0, 0), 1.02, 0.0), (26, SIMD3(1, 0, 0), 1.02, 0.39), (26, SIMD3(0, 0, 1), 1.02, 0.0), (26, SIMD3(0, 0, 1), 1.02, 0.39),
                       (49, SIMD3(1, 0, 0), 1.03, 0.5), (49, SIMD3(0, 0, 1), 1.05, 1.9), (49, SIMD3(1, 1, 1), 1.03, 0.35)])
-    func aZoneAxisTheStretchCanHideIsRight(_ z: Int, _ zone: SIMD3<Int>, _ ratio: Double, _ axis: Double) throws {
+    func aZoneAxisTheStretchCanHideIsRightOrNamed(_ z: Int, _ zone: SIMD3<Int>, _ ratio: Double, _ axis: Double) throws {
         let fcc = [SIMD3(0.0, 0, 0), SIMD3(0, 0.5, 0.5), SIMD3(0.5, 0, 0.5), SIMD3(0.5, 0.5, 0)], bcc = [SIMD3(0.0, 0, 0), SIMD3(0.5, 0.5, 0.5)]
         let (a, c, atoms) = z == 26 ? (2.85, 2.98, bcc) : (4.599, 4.947, fcc)
         let crystal = CrystalStructure.detectingSymmetry(cell: UnitCell(a: a, b: a, c: c, alphaDeg: 90, betaDeg: 90, gammaDeg: 90),
