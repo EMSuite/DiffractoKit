@@ -88,7 +88,9 @@ extension StructurePhaseMapping {
             /// This kit computes another number of reflections from the structure than the kit that made the run. Only the
             /// number is compared: a kit that lists as many in another order or frame has to raise the schema version.
             case otherReflections(String)
-            /// A column is missing, has another length, or holds a value that no run writes.
+            /// A column is missing, has another length or type, or holds what no run writes: an unknown code, a phase that is not
+            /// there, a matrix that turns nothing, a position that contradicts itself. A damaged number that could be a run's is
+            /// not noticed: a file that can be damaged needs a checksum of its own.
             case malformed(String)
             /// A structure is refused, as `mapFromStructures` would refuse it.
             case structure(ACOMError)
@@ -157,6 +159,26 @@ extension StructurePhaseMapping {
                 self.relationshipCounts = relationshipCounts
             }
 
+            /// Every key is written, also for a run without a fitted distortion (null), so that a missing one is noticed.
+            public func encode(to encoder: any Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(schemaVersion, forKey: .schemaVersion)
+                try container.encode(width, forKey: .width)
+                try container.encode(height, forKey: .height)
+                try container.encode(phaseNames, forKey: .phaseNames)
+                try container.encode(structureFingerprints, forKey: .structureFingerprints)
+                try container.encode(fingerprintVersion, forKey: .fingerprintVersion)
+                try container.encode(reflectionCounts, forKey: .reflectionCounts)
+                try container.encode(excitationSlabsInvAngstrom, forKey: .excitationSlabsInvAngstrom)
+                try container.encode(settings, forKey: .settings)
+                try container.encode(originX, forKey: .originX)
+                try container.encode(originY, forKey: .originY)
+                try container.encode(invAngstromPerPixel, forKey: .invAngstromPerPixel)
+                try container.encode(regularizedPositionCount, forKey: .regularizedPositionCount)
+                try container.encode(matrixDistortion, forKey: .matrixDistortion)
+                try container.encode(relationshipCounts, forKey: .relationshipCounts)
+            }
+
             /// Reads the schema first, so that a header of a later kit is refused as that (``RestoreError/newerSchema(_:)``)
             /// and not for a field this kit does not find.
             public init(from decoder: any Decoder) throws {
@@ -175,7 +197,7 @@ extension StructurePhaseMapping {
                 originY = try container.decode(Float.self, forKey: .originY)
                 invAngstromPerPixel = try container.decode(Double.self, forKey: .invAngstromPerPixel)
                 regularizedPositionCount = try container.decode(Int.self, forKey: .regularizedPositionCount)
-                matrixDistortion = try container.decodeIfPresent(Distortion.self, forKey: .matrixDistortion)
+                matrixDistortion = try container.decode(Distortion?.self, forKey: .matrixDistortion)
                 relationshipCounts = try container.decode([Int].self, forKey: .relationshipCounts)
             }
 
@@ -351,19 +373,18 @@ extension StructurePhaseMapping {
                                           inPlaneCorrectionsRad: try read.doubles("residual.in_plane_correction", n))
 
         let relationshipTotal = header.relationshipCounts.reduce(0, +)
-        let relations = try read.doubles("relationship.relation", 9 * relationshipTotal)
+        let relations = try read.turns("relationship.relation", relationshipTotal)
         let taught = try read.counts("relationship.positions", relationshipTotal)
         let spread = try read.doubles("relationship.spread", relationshipTotal)
         let variantCounts = try read.counts("relationship.variant_count", relationshipTotal)
-        let variants = try read.doubles("relationship.variant", 9 * variantCounts.reduce(0, +))
+        let variants = try read.turns("relationship.variant", variantCounts.reduce(0, +))
         var relationships: [[LearnedOrientationRelationship]] = []
         var r = 0, v = 0
         for count in header.relationshipCounts {
             var list: [LearnedOrientationRelationship] = []
             for _ in 0..<count {
                 list.append(LearnedOrientationRelationship(
-                    relation: ColumnReader.matrix(relations, r), positionCount: taught[r], spreadRad: spread[r],
-                    variants: (v..<(v + variantCounts[r])).map { ColumnReader.matrix(variants, $0) }))
+                    relation: relations[r], positionCount: taught[r], spreadRad: spread[r], variants: Array(variants[v..<(v + variantCounts[r])])))
                 v += variantCounts[r]
                 r += 1
             }
@@ -373,6 +394,12 @@ extension StructurePhaseMapping {
                                         freeSearch: try read.verdicts("free_search", n, candidates: phaseCount - 1),
                                         relationships: relationships, relationAnglesRad: try read.doubles("relation_angle", n),
                                         neighbourSupported: try read.flags("neighbour_supported", n))
+        // What `mapFromStructures` states of every run.
+        for (i, verdict) in two.verdicts.enumerated() {
+            guard wasRun[i] ? (reasons[i] == nil) == (verdict.verdict == .indexed) : reasons[i] == nil && verdict.verdict == .noData else {
+                throw .malformed("no_phase_reason does not go with the verdict at position \(i)")
+            }
+        }
 
         var distortion: MatrixSpotDistortion?, correction: PeakCorrection?
         if let d = header.matrixDistortion {
@@ -443,20 +470,33 @@ extension StructurePhaseMapping {
             }
         }
 
-        static func matrix(_ v: [Double], _ k: Int) -> simd_double3x3 {
-            let i = 9 * k
-            return simd_double3x3(columns: (SIMD3(v[i], v[i + 1], v[i + 2]), SIMD3(v[i + 3], v[i + 4], v[i + 5]),
-                                            SIMD3(v[i + 6], v[i + 7], v[i + 8])))
+        /// Orientations and relations: every matrix a run holds turns without stretching, so zeros and NaN are not one.
+        func turns(_ name: String, _ count: Int) throws(RestoreError) -> [simd_double3x3] {
+            let v = try doubles(name, 9 * count)
+            var out: [simd_double3x3] = []
+            out.reserveCapacity(count)
+            for i in stride(from: 0, to: v.count, by: 9) {
+                let m = simd_double3x3(columns: (SIMD3(v[i], v[i + 1], v[i + 2]), SIMD3(v[i + 3], v[i + 4], v[i + 5]),
+                                                 SIMD3(v[i + 6], v[i + 7], v[i + 8])))
+                let square = m.transpose * m
+                for a in 0..<3 {
+                    for b in 0..<3 {
+                        guard abs(square[a][b] - (a == b ? 1 : 0)) < 1e-3 else { throw .malformed("\(name) holds a matrix that is no rotation") }
+                    }
+                }
+                out.append(m)
+            }
+            return out
         }
 
         func matrices(_ name: String, _ count: Int) throws(RestoreError) -> [simd_double3x3?] {
             let present = try flags(name + "_present", count)
-            let values = try doubles(name, 9 * present.count { $0 })
+            let values = try turns(name, present.count { $0 })
             var next = 0
             return present.map { there in
                 guard there else { return nil }
                 defer { next += 1 }
-                return Self.matrix(values, next)
+                return values[next]
             }
         }
 

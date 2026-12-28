@@ -132,6 +132,30 @@ import DiffractoOrientation
             $0.columns["verdict.orientation_present"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count))
             $0.columns["verdict.orientation"] = .float64([])
         } == .malformed("verdict.orientation is missing at position \(indexed)"))
+
+        // An array that was made and never filled, or filled with nothing that is a number. Mutations: the check of the matrices, or
+        // the one of the reasons, taken out.
+        for name in ["matrix.orientation", "verdict.orientation", "free_search.orientation", "relationship.relation", "relationship.variant"] {
+            let count = try #require(good.columns[name]).count
+            #expect(count > 0)
+            for value in [0, Double.nan] {
+                #expect(refusal { $0.columns[name] = .float64([Double](repeating: value, count: count)) }
+                    == .malformed("\(name) holds a matrix that is no rotation"))
+            }
+        }
+        let first = StructurePhaseMapping.Snapshot.RestoreError.malformed("no_phase_reason does not go with the verdict at position 0")
+        #expect(refusal { $0.columns["was_run"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count)) } == first)
+        #expect(refusal { $0.columns["no_phase_reason"] = .uint8([UInt8](repeating: 255, count: run.wasRun.count)) } != nil)
+        #expect(refusal { $0.columns["no_phase_reason"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count)) } != nil)
+        #expect(refusal { $0.columns["verdict.verdict"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count)) } != nil)
+
+        // A run without a fitted distortion says so; a header that says nothing has lost it.
+        let json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(good.header)) as? [String: Any])
+        #expect(json["matrixDistortion"] is NSNull)
+        var short = json
+        short["matrixDistortion"] = nil
+        let data = try JSONSerialization.data(withJSONObject: short)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: data) }
     }
 
     /// The names of the columns are names in an HDF5 group, and a header of a later kit, whose fields this kit does not know,
@@ -167,15 +191,20 @@ import DiffractoOrientation
          "relationshipCounts": [1]}
         """#
 
-    /// Nine numbers from `first` on: column by column.
-    static func nine(_ first: Double) -> [Double] { (0..<9).map { first + Double($0) / 16 } }
-    static func columnwise(_ first: Double) -> simd_double3x3 {
-        let v = nine(first)
+    /// The nine numbers of a rotation, column by column, from a quaternion of whole numbers: no two of them alike.
+    static func nine(_ a: Double) -> [Double] {
+        let w = a, x = a + 1, y = a + 3, z = a + 7, n = w * w + x * x + y * y + z * z
+        return [1 - 2 * (y * y + z * z) / n, 2 * (x * y + w * z) / n, 2 * (x * z - w * y) / n,
+                2 * (x * y - w * z) / n, 1 - 2 * (x * x + z * z) / n, 2 * (y * z + w * x) / n,
+                2 * (x * z + w * y) / n, 2 * (y * z - w * x) / n, 1 - 2 * (x * x + y * y) / n]
+    }
+    static func columnwise(_ a: Double) -> simd_double3x3 {
+        let v = nine(a)
         return simd_double3x3(columns: (SIMD3(v[0], v[1], v[2]), SIMD3(v[3], v[4], v[5]), SIMD3(v[6], v[7], v[8])))
     }
 
     static let columns1: [String: StructurePhaseMapping.Snapshot.Column] = [
-        "was_run": .uint8([1, 1, 1, 0]), "no_phase_reason": .uint8([1, 255, 2, 0]),
+        "was_run": .uint8([1, 1, 1, 0]), "no_phase_reason": .uint8([1, 255, 0, 255]),
         "matrix.template": .int32([3, 4, 5, 6]), "matrix.euler": .float32([0.5, 0.25, 0.125, 1.5, 1.25, 1.125, 2.5, 2.25, 2.125, 3.5, 3.25, 3.125]),
         "matrix.in_plane_angle": .float32([0.0625, 0.1875, 0.3125, 0.4375]), "matrix.score": .float32([0.875, 0.75, 0.625, 0.5]),
         "matrix.second_score": .float32([0.8125, 0.6875, 0.5625, 0.25]), "matrix.phase_id": .int32([0, 1, 2, 3]),
@@ -231,7 +260,7 @@ import DiffractoOrientation
 
         // The matrix and what its removal left.
         #expect(run.wasRun == [true, true, true, false])
-        #expect(run.noPhaseReasons == [.matrixRemovalLeftTooFew, nil, .noAcceptedMatch, .tooFewDisks])
+        #expect(run.noPhaseReasons == [.matrixRemovalLeftTooFew, nil, .tooFewDisks, nil])
         let matches = run.matrixField.results
         #expect(matches.map(\.templateIndex) == [3, 4, 5, 6] && matches.map(\.phaseID) == [0, 1, 2, 3])
         #expect(matches.map(\.euler.phi1) == [0.5, 1.5, 2.5, 3.5] && matches.map(\.euler.Phi) == [0.25, 1.25, 2.25, 3.25])
