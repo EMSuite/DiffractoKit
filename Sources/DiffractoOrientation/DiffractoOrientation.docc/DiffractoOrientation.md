@@ -59,6 +59,7 @@ lies along, its drawn spot pattern and its group of variants that draw the same 
 ``PhaseFinder`` ranks candidate structures on one pattern: ``PhaseFinder/rank(rings:candidates:settings:)`` on measured ring
 positions (a scale fitted inside the zone-axis solver's window, rings explained and strong rings seen, their F1), and
 ``PhaseFinder/rank(spots:candidates:volts:kMax:solverSettings:)`` with the zone-axis solver per candidate; spots that only
-double diffraction within the candidate explains (``PhaseFinder/SpotScore/doubleDiffraction``) do not count against it. Candidates the
-pattern cannot tell apart share a tie (``PhaseFinder/RingScore/tie``); with a free scale Al and Au always do. The ranking is
-evidence: it says which phases explain the pattern, not which phase is there.
+double diffraction within the candidate explains (``PhaseFinder/SpotScore/doubleDiffraction``) do not count against it.
+Candidates the pattern cannot tell apart share a tie (``PhaseFinder/RingScore/tie``, ``PhaseFinder/SpotScore/tie``); with a
+free scale Al and Au always do. The ranking is evidence: it says which phases explain the pattern, not which phase is there,
+nor that the right one is in the list. On a calibrated pattern hold the scale (a window of 0): fewer wrong phases fit.

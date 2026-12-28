@@ -185,6 +185,21 @@ import DiffractoKitTestSupport
         // which no sum of two silicon reflections reaches.
         let foreign = allowed.prefix(8).map { 0.5 * $0 }
         let mixed = try PhaseFinder.rank(spots: allowed + foreign, candidates: [silicon], volts: volts)
-        #expect(mixed[0].explained == allowed.count && mixed[0].doubleDiffraction < foreign.count)
+        #expect(mixed[0].explained == allowed.count && mixed[0].doubleDiffraction == 0)
+    }
+
+    /// A phase that explains nothing (agreement 0, scale left at 1) is no tie of one that explains a little, and never
+    /// listed before it.
+    @Test func aPhaseThatExplainsNothingTiesWithNoneThatExplainsSomething() throws {
+        // two spots on a square of 0.35 Å⁻¹ and six off any lattice: a cubic cell of 1 / 0.35 Å explains at least the two
+        let spots: [SIMD2<Double>] = [[0.35, 0], [0, 0.35], [0.513, 0.071], [-0.127, 0.611], [0.433, -0.529], [-0.713, -0.217],
+                                      [0.191, 0.877], [-0.931, 0.303]]
+        let fits = CrystalPresets.structure(a: 1 / 0.35, b: 1 / 0.35, c: 1 / 0.35, sites: [AtomSite(z: 13, fractional: [0, 0, 0])])
+        let small = CrystalPresets.structure(a: 0.6, b: 0.6, c: 0.6, sites: [AtomSite(z: 13, fractional: [0, 0, 0])])
+        // a margin of 1 would tie every candidate but for this rule
+        let ranked = try PhaseFinder.rank(spots: spots, candidates: [small, fits], volts: 200_000,
+                                          solverSettings: .init(scaleWindow: 0, tieMargin: 1))
+        #expect(ranked.map(\.candidate) == [1, 0] && ranked[0].explained >= 2 && ranked[1].explained == 0)
+        #expect(ranked.map(\.tie) == [0, 1])
     }
 }

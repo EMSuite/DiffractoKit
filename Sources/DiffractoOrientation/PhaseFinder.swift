@@ -112,6 +112,8 @@ public enum PhaseFinder {
         public let rmsDistance: Double
         /// The best orientation; nil when the solver found none.
         public let best: ZoneAxisCandidate?
+        /// Candidates with the same tie number agree within the solver's tie margin of the tie's highest agreement and are
+        /// listed together, the scale nearest 1 first (so the first need not have the highest agreement); from 0 in rank order.
         public let tie: Int
         public let refusal: String?
     }
@@ -204,7 +206,9 @@ public enum PhaseFinder {
         }
         var ties: [[Int]] = []
         for i in order {
-            if raw[i].refusal == nil, let lead = ties.last?.first, raw[lead].agreement - raw[i].agreement <= solverSettings.tieMargin {
+            // a candidate that explains nothing never ties with one that explains something
+            if raw[i].refusal == nil, let lead = ties.last?.first, (raw[lead].explained > 0) == (raw[i].explained > 0),
+               raw[lead].agreement - raw[i].agreement <= solverSettings.tieMargin {
                 ties[ties.count - 1].append(i)
             } else {
                 ties.append([i])
