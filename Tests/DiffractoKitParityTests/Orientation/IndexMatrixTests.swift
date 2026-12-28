@@ -7,7 +7,9 @@
 //        `match_single_pattern(num_matches_return=5)`). Per crystal 8 zone-axis classes at 0, 1 and 2 degrees of tilt (48
 //        cases) and 10 random orientations.
 //  Done when (the rule of PatternOrientationPlantedTests, docs/parity.md P45): wherever py4DSTEM's answer is within its 2°
-//  step of the truth, the kit's is too (the best, or a flagged alternative); no answer more than 2° off goes unflagged.
+//  step of the truth, the kit's is too (the best, or a flagged alternative); no answer more than 2° off goes unflagged; and
+//  the truth is the best or an alternative on every pattern. How often it is the best is no measure: where it is an
+//  alternative the two agreements are equal but for rounding (the largest gap is 3e-6).
 //
 
 import DiffractoKitTestSupport
@@ -65,7 +67,7 @@ struct IndexMatrixTests {
         let solver = indexer.solver
         let degree = Double.pi / 180, right = 2 * degree
         var errors: [Double] = []
-        var counts = (right: 0, flagged: 0, py4DSTEMRight: 0, cases: 0)
+        var counts = (right: 0, named: 0, alone: 0, flagged: 0, py4DSTEMRight: 0, cases: 0)
         for p in phase.cases {
             counts.cases += 1
             let truth = try CrystalOrientation(matrix: IndexMatrix.matrix(p.matrix))
@@ -82,6 +84,8 @@ struct IndexMatrixTests {
             let flagged = r.isFlagged()
             let py = try off(CrystalOrientation(matrix: IndexMatrix.matrix(p.py4dstem[0])))
             if best <= right { counts.right += 1; errors.append(best) }
+            if anyRight { counts.named += 1 }
+            if best <= right && !flagged { counts.alone += 1 }
             if flagged { counts.flagged += 1 }
             if py <= right { counts.py4DSTEMRight += 1 }
             let message = "\(label): best \(best / degree)°, py4DSTEM \(py / degree)°, \(r.alternatives.count) alternatives, spread \(r.best.tiltSpread / degree)°"
@@ -90,8 +94,8 @@ struct IndexMatrixTests {
         }
         errors.sort()
         let median = errors.isEmpty ? .nan : errors[errors.count / 2] / degree
-        print("Index matrix \(name): \(counts.cases) cases, right \(counts.right) flagged \(counts.flagged), py4DSTEM right \(counts.py4DSTEMRight); median \(median)°, worst right \((errors.last ?? .nan) / degree)°")
-        // the kit is right at least as often as py4DSTEM's 2° template match
-        #expect(counts.right >= counts.py4DSTEMRight - counts.flagged)
+        print("Index matrix \(name): \(counts.cases) cases, right \(counts.right) (unflagged \(counts.alone)) named \(counts.named) flagged \(counts.flagged), py4DSTEM right \(counts.py4DSTEMRight); median \(median)°, worst right \((errors.last ?? .nan) / degree)°")
+        // the best, or an alternative that agrees as well, on every pattern
+        #expect(counts.named == counts.cases)
     }
 }

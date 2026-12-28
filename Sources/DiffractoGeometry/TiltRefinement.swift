@@ -10,9 +10,9 @@
 //  a_i = max(I_i, 0)^p for the measured spots and b_j = (|F_j|² exp(−s_j² / 2σ²))^p for the predicted ones (py4DSTEM's
 //  intensity, s its excitation error, |s| ≤ 3σ, p = `intensityPower`), each measured spot paired with the nearest predicted
 //  spot within the solver's tolerance,
-//      C = Σ_paired a_i b_j / sqrt(Σ_all measured a_i² · Σ_predicted in range b_j²),
-//  so a measured spot without a prediction and a predicted spot without a measurement both lower C. The predicted spots in
-//  range lie within 2 % of the measured |q| range.
+//      C = Σ_paired a_i b_j / sqrt(Σ_all measured a_i² · Σ_predicted that count b_j²),
+//  so a measured spot without a prediction lowers C, and so does a predicted spot that should have been measured. The
+//  predicted spots that count lie within 2 % of the measured |q| range and are paired or above the detection margin (below).
 //
 //  p is py4DSTEM's `power_intensity`, 0.25: a foil's intensities are dynamical, and a low power leaves which reflections are
 //  excited to decide the tilt, not how strong each is (Ophus et al., Microsc. Microanal. 28 (2022) 390). Amplitudes (p = 0.5,
@@ -99,7 +99,8 @@ extension ZoneAxisSolver {
     }
 
     /// The agreement C of `orientation` at `scale` with the measured spots (Å⁻¹) and their intensities (any unit; one per
-    /// spot): 0 to 1, −1 when no predicted spot falls in the measured range. `intensityPower` and `detectionMargin` as in
+    /// spot): 0 to 1, −1 when no predicted spot counts (none in the measured range, or none paired and all below the
+    /// detection margin). `intensityPower` and `detectionMargin` as in
     /// `TiltSettings`: compare two orientations only at the same values of both.
     public func intensityAgreement(of orientation: CrystalOrientation, scale: Double, spots: [SIMD2<Double>],
                                    intensities: [Double], intensityPower: Double = 0.25,
