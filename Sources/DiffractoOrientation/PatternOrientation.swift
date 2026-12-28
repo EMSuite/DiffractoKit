@@ -217,10 +217,7 @@ public struct PatternOrientation: Sendable {
         for start in lookAlikeStarts(of: first, q: q) {
             refined += refine(start.orientation, scale: start.scale, source: .lookAlike, q: q, intensity: intensity)
         }
-        // best first; equal agreements keep their order (templates, solver, look-alikes)
-        refined = refined.enumerated().sorted { a, b in
-            a.element.agreement != b.element.agreement ? a.element.agreement > b.element.agreement : a.offset < b.offset
-        }.map(\.element)
+        refined = ranked(refined)
         let best = withSpread(refined[0], q: q, intensity: intensity)
         let distinct = 1 * Double.pi / 180
         var alternatives: [IndexedOrientation] = []
@@ -258,14 +255,12 @@ public struct PatternOrientation: Sendable {
         func isBetter(_ r: IndexedOrientation) -> Bool {
             r.positions.agreement >= floor && r.positions.matched > (plain?.best.positions.matched ?? 0)
         }
-        // Each zone and its half turn on the intensities, the best first; equal ones keep the order of the positions' agreement.
-        let refined = solver.stretchedZones(of: q, limit: limit).enumerated().flatMap { n, zone in
+        // Each zone and its half turn on the intensities, the best first.
+        let refined = ranked(solver.stretchedZones(of: q, limit: limit).enumerated().flatMap { n, zone in
             let undo = zone.stretch.removing
             return refine(zone.orientation, scale: zone.scale, source: .solver(n), q: q.map { undo * $0 }, intensity: intensity)
                 .map { with(zone.stretch, $0) }.filter(isBetter)
-        }.enumerated().sorted { a, b in
-            a.element.agreement != b.element.agreement ? a.element.agreement > b.element.agreement : a.offset < b.offset
-        }.map(\.element)
+        })
         guard let first = refined.first, let stretch = first.stretch else { return nil }
         // The winner's stretch once through every step, for the starts and look-alikes the zone alone does not have.
         let undo = stretch.removing, flat = q.map { undo * $0 }
@@ -298,6 +293,47 @@ public struct PatternOrientation: Sendable {
         return out
     }
 
+    // MARK: - order
+
+    /// Agreements closer than this are equal: the refinement repeats to about 1e-5, and no measured intensity decides less.
+    static let equalAgreement = 1e-4
+
+    /// Best agreement first. Orientations that agree equally (`equalAgreement`) come in a fixed order (`standard`), so that rounding, which differs
+    /// between machines, does not choose. Such ties are common: a crystal turned half about the beam, its tilt reversed, gives the same zero-order
+    /// Laue zone spots with the same kinematic intensities. The same orientation from several starts stays together, the best first.
+    private func ranked(_ list: [IndexedOrientation]) -> [IndexedOrientation] {
+        var rest = list.enumerated().sorted { a, b in
+            a.element.agreement != b.element.agreement ? a.element.agreement > b.element.agreement : a.offset < b.offset
+        }.map(\.element)[...]
+        var out: [IndexedOrientation] = []
+        while let top = rest.first {
+            var groups: [[IndexedOrientation]] = []
+            while let r = rest.first, r.agreement >= top.agreement - Self.equalAgreement {
+                rest.removeFirst()
+                if let i = groups.firstIndex(where: { solver.angle(between: $0[0].orientation, and: r.orientation, includingHalfTurn: false) <= Double.pi / 180 }) {
+                    groups[i].append(r)
+                } else {
+                    groups.append([r])
+                }
+            }
+            out += groups.map { (standard($0[0].orientation).score, $0) }.sorted { $0.0 > $1.0 }.flatMap(\.1)
+        }
+        return out
+    }
+
+    /// Of the crystal's equivalent descriptions of one orientation, the one whose beam direction lies nearest [1 2 3] of the Cartesian crystal frame, so a cubic
+    /// zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2]; the lab x direction decides where several share it. The higher `score` comes first in a tie.
+    /// It is a convention: the pattern does not tell these apart.
+    private func standard(_ orientation: CrystalOrientation) -> (orientation: CrystalOrientation, score: Double) {
+        let beam = simd_normalize(SIMD3(1.0, 2, 3)), across = simd_normalize(SIMD3(3.0, -1.4, 0.6))
+        var best = (orientation, -Double.infinity)
+        for turn in solver.rotations {
+            let m = turn * orientation.matrix, score = 10 * simd_dot(m.columns.2, beam) + simd_dot(m.columns.0, across)
+            if score > best.1, let o = try? CrystalOrientation(matrix: m) { best = (o, score) }
+        }
+        return best
+    }
+
     // MARK: - steps
 
     /// One start and its half turn about the beam, each: positions fitted, tilt refined, positions fitted again (kept when C
@@ -317,6 +353,7 @@ public struct PatternOrientation: Sendable {
                                                    intensityPower: settings.tilt.intensityPower)
                 if c3 >= c { o = again.orientation; sc = again.scale; c = c3 }
             }
+            o = standard(o).orientation
             guard let positions = solver.fit(o, scale: sc, spots: q) else { continue }
             out.append(IndexedOrientation(orientation: o, scale: sc, agreement: c, positions: positions, tiltSpread: .nan,
                                           source: source))

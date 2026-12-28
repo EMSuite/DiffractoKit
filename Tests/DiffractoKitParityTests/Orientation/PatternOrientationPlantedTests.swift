@@ -7,8 +7,8 @@
 //        the spike's 40 random orientations each, and DiffractoKit #65's Al [001] and [011] cut at the detector edge (24).
 //  Done when (plan row S6, docs/parity.md P45): wherever py4DSTEM's answer is within its 2° step of the truth, the kit's is
 //  too (the best, or a flagged alternative); no answer more than 2° off goes unflagged; the spike's three wrong random
-//  orientations come back right, tied or flagged. The counts and medians per set are the kit's regression bound (measured on
-//  the NumPy prototype of the same arithmetic with py4DSTEM's matches as the template step).
+//  orientations come back right, tied or flagged. The counts and medians per set are the kit's regression bound (its own, measured; one of
+//  several orientations that agree equally counts as right).
 //
 
 import DiffractoKitTestSupport
@@ -40,11 +40,11 @@ private enum Planted {
         do { return try JSONDecoder().decode(PlantedFile.self, from: Data(contentsOf: url)) } catch { fatalError("\(error)") }
     }()
 
-    /// (phase, set): the least right answers (best within 2°) and the largest median error of the right ones (degrees).
-    /// Prototype (right, median): Al zones 86, 0.14; Al edge 23, 0.78; Al random 39, 0.10; Si zones 97, 0.13; Si random 38,
-    /// 0.11. The counts leave 3 (2 on the edge set) for the kit's own template step, the medians half again.
+    /// (phase, set): the least right answers (the best, or one that agrees as well, within 2°) and the largest median error of the right ones (degrees).
+    /// Measured (right, median): Al zones 103, 0.12; Al edge 23, 0.72; Al random 40, 0.10; Si zones 104, 0.12; Si random 40, 0.11. The counts
+    /// leave 3 (2 on the edge set), the medians about half again.
     static let bounds: [String: (right: Int, median: Double)] = [
-        "Al zones": (83, 0.2), "Al edge": (21, 1.2), "Al random": (36, 0.2), "Si zones": (94, 0.2), "Si random": (35, 0.2),
+        "Al zones": (100, 0.2), "Al edge": (21, 1.2), "Al random": (37, 0.2), "Si zones": (101, 0.2), "Si random": (37, 0.2),
     ]
     static let sets = ["Al zones", "Al edge", "Al random", "Si zones", "Si random"]
 
@@ -83,7 +83,9 @@ struct PatternOrientationPlantedTests {
             let anyRight = ([r.best] + r.alternatives).contains { off($0.orientation) <= right }
             let flagged = r.isFlagged()
             let py = try off(CrystalOrientation(matrix: Planted.matrix(p.py4dstem[0])))
-            if best <= right { counts.right += 1; errors.append(best) } else if anyRight && !r.alternatives.isEmpty { counts.tie += 1 }
+            // Orientations that agree equally come in a fixed order that says nothing about the truth: any of them right is right.
+            let equal = ([r.best] + r.alternatives.filter { $0.agreement >= r.best.agreement - 1e-4 }).map { off($0.orientation) }.min() ?? best
+            if equal <= right { counts.right += 1; errors.append(equal) } else if anyRight && !r.alternatives.isEmpty { counts.tie += 1 }
             if flagged { counts.flagged += 1 }
             if py <= right { counts.py4DSTEMRight += 1 }
             let message = "\(label): best \(best / degree)°, py4DSTEM \(py / degree)°, \(r.alternatives.count) alternatives, spread \(r.best.tiltSpread / degree)°"

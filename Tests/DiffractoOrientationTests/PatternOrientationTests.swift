@@ -36,6 +36,13 @@ import DiffractoOrientation
     }
 
     /// The smallest angle from the truth over the best and its alternatives (radians; the half turn about the beam counts).
+    private static let indium: PatternOrientation = {
+        let sites = [SIMD3(0.0, 0, 0), SIMD3(0, 0.5, 0.5), SIMD3(0.5, 0, 0.5), SIMD3(0.5, 0.5, 0)].map { AtomSite(z: 49, fractional: $0) }
+        let crystal = CrystalStructure.detectingSymmetry(cell: UnitCell(a: 4.599, b: 4.599, c: 4.947, alphaDeg: 90, betaDeg: 90, gammaDeg: 90),
+                                                         sites: sites, conventional: false)
+        return try! PatternOrientation(structure: crystal, volts: 200_000)
+    }()
+
     private static func error(_ r: PatternOrientationResult, _ truth: CrystalOrientation) -> (best: Double, any: Double) {
         let solver = indexer.solver
         let best = solver.angle(between: r.best.orientation, and: truth, includingHalfTurn: false)
@@ -150,6 +157,46 @@ import DiffractoOrientation
         #expect(r.alternatives.contains { $0.agreement > r.best.agreement && $0.positions.matched < r.best.positions.matched })
     }
 
+    /// Two orientations that explain a pattern equally come in the same order on every machine. A crystal turned half about the beam, its tilt reversed, gives
+    /// the same zero-order spots and intensities; which of the two came first, and with which equivalent indices, was rounding (the Mac and Linux
+    /// disagreed on indium [1 1 1]). Changes of 1e-12 Å⁻¹ stand for the other machine. Red before: all 8 cases.
+    @Test(arguments: [1.0, 1.03], [SIMD3(1, 1, 1), SIMD3(1, 1, 2), SIMD3(0, 1, 1), SIMD3(1, 0, 1)])
+    func equalOrientationsComeInOneOrder(_ ratio: Double, _ zone: SIMD3<Int>) throws {
+        let truth = try CrystalOrientation(zoneAxis: zone, inPlaneAngle: 0.8, cell: Self.indium.solver.structure.cell).tilted(by: SIMD2(0.6, -0.4) * Self.degree)
+        let p = try SpotPattern.simulate(Self.indium.solver.structure, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(40)
+        let stretch = PatternStretch(ratio: ratio, axisRad: 0.35).applying
+        func index(_ change: Double) throws -> PatternOrientationResult {
+            let spots = p.enumerated().map { stretch * $0.element.position + change * SIMD2(sin(Double($0.offset + 1)), cos(3 * Double($0.offset))) }
+            return try #require(Self.indium.index(spots: spots, intensities: p.map(\.intensity), stretchLimit: 0.08))
+        }
+        let first = try index(0), all = [first.best] + first.alternatives
+        #expect(all.contains { Self.indium.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) <= 0.5 * Self.degree })
+        for change in [1e-12, -1e-12, 2e-12, 3e-12, -3e-12] {
+            let again = try index(change), other = [again.best] + again.alternatives
+            try #require(other.count == all.count)
+            for (a, b) in zip(all, other) {
+                let (m, n) = (a.orientation.matrix, b.orientation.matrix)
+                #expect(simd_distance(m.columns.0, n.columns.0) + simd_distance(m.columns.2, n.columns.2) <= 1e-3, "the same orientation, described the same way")
+                #expect(a.positions.assignments == b.positions.assignments)
+            }
+        }
+    }
+
+    /// An orientation comes back in the description whose beam is nearest [1 2 3], with the spots' indices in the same one: [1 1 0], [0 -1 1] and [0 1 1]
+    /// of a cubic crystal all read [0 1 1].
+    @Test(arguments: [SIMD3(1, 1, 0), SIMD3(0, -1, 1), SIMD3(0, 1, 1)])
+    func oneOrientationHasOneDescription(_ zone: SIMD3<Int>) throws {
+        let truth = try CrystalOrientation(zoneAxis: zone, inPlaneAngle: 0.4, cell: Self.aluminium.cell).tilted(by: SIMD2(1.2, -0.7) * Self.degree)
+        let (spots, intensities) = try Self.planted(truth)
+        let r = try #require(Self.indexer.index(spots: spots, intensities: intensities))
+        #expect(simd_dot(r.best.orientation.matrix.columns.2, simd_normalize(SIMD3(0, 1, 1))) >= cos(2 * Self.degree))
+        for (q, hkl) in zip(spots, r.best.positions.assignments) {
+            let h = try #require(hkl)
+            let g = r.best.orientation.matrix.transpose * SIMD3(Double(h.h), Double(h.k), Double(h.l)) / Self.aluminium.cell.a
+            #expect(simd_distance(SIMD2(g.x, g.y), q) <= 0.02 * simd_length(q), "\(h)")
+        }
+    }
+
     /// Tetragonal cells near cubic: under a stretch of a few percent their [100] and [001] patterns lie on each other to the last spot, so
     /// the positions cannot choose and the intensities must. On iron (martensite, c/a 1.046) the first zone the positions give is the
     /// wrong one; on indium (c/a 1.076) the right one. Where the intensities are close too, the other zone is named with the stretch it needs.
@@ -165,7 +212,9 @@ import DiffractoOrientation
         let p = try SpotPattern.simulate(crystal, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(40)
         let stretch = PatternStretch(ratio: ratio, axisRad: axis).applying
         let r = try #require(indexer.index(spots: p.map { stretch * $0.position }, intensities: p.map(\.intensity), stretchLimit: 0.08))
-        let off = indexer.solver.angle(between: r.best.orientation, and: truth, includingHalfTurn: false)
+        // On [1 1 1] the crystal turned half about the beam, its tilt reversed, gives the same pattern: either may come first.
+        let off = ([r.best] + r.alternatives.filter { $0.agreement >= r.best.agreement - 1e-4 })
+            .map { indexer.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) }.min() ?? .infinity
         #expect(off <= 2 * Self.degree, "\(zone): best \(r.best.positions.zoneAxis), \(off / Self.degree)° off, \(r.alternatives.count) alternatives")
         #expect(abs((r.stretch?.ratio ?? 1) - ratio) <= 5e-3)
         if z == 26, zone.x == 1 {
