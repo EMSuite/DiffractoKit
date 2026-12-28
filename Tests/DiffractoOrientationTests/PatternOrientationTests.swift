@@ -145,9 +145,13 @@ import DiffractoOrientation
         let p = try SpotPattern.simulate(crystal, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(40)
         let stretch = PatternStretch(ratio: ratio, axisRad: axis).applying
         let r = try #require(indexer.index(spots: p.map { stretch * $0.position }, intensities: p.map(\.intensity), stretchLimit: 0.08))
+        // On indium [111] the truth and an orientation 74.5° away agree equally, to the last spot and intensity: which one comes first is
+        // rounding. Then both are named, and the answer is flagged.
+        let named = r.isFlagged() ? [r.best] + r.alternatives : [r.best]
+        let right = named.first { indexer.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) <= 2 * Self.degree }
         let off = indexer.solver.angle(between: r.best.orientation, and: truth, includingHalfTurn: false)
-        #expect(off <= 2 * Self.degree, "\(zone): best \(r.best.positions.zoneAxis), \(off / Self.degree)° off, \(r.alternatives.count) alternatives")
-        #expect(abs((r.stretch?.ratio ?? 1) - ratio) <= 5e-3)
+        let found = try #require(right, "\(zone): best \(r.best.positions.zoneAxis), \(off / Self.degree)° off, \(r.alternatives.count) alternatives")
+        #expect(abs((found.stretch?.ratio ?? 1) - ratio) <= 5e-3)
     }
 
     @Test func refusals() throws {
