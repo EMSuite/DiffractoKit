@@ -22,7 +22,7 @@ import DiffractoCore
 
 /// The settings of ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:positions:maximumWorkers:isCancelled:progress:)``.
 /// The tolerances mean what they mean in `PhaseVectorSettings` and `PhaseOrientationSearchSettings`, with the same defaults.
-public struct StructurePhaseMappingSettings: Sendable, Equatable {
+public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
     /// How far from the origin the detector records, Å⁻¹: the templates and reflections are built to it.
     public var reachInvAngstrom: Double
     /// Vectors longer than this are not used, Å⁻¹. 0 uses every vector.
@@ -65,6 +65,28 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable {
         self.usesNeighbourSupport = usesNeighbourSupport
         self.minimumPositions = minimumPositions
         self.usesFittedMatrixDistortion = usesFittedMatrixDistortion
+    }
+
+    /// The names stored runs hold (``StructurePhaseMapping/Snapshot``): they stay when a property is renamed.
+    private enum CodingKeys: String, CodingKey {
+        case reachInvAngstrom, maximumVectorInvAngstrom, matrixToleranceInvAngstrom, pairRadiusInvAngstrom, residualCutoffInvAngstrom
+        case directBeamRadiusInvAngstrom, neighbourhoodRadius, usesNeighbourSupport, minimumPositions, usesFittedMatrixDistortion
+    }
+
+    /// Reads settings stored by this kit or an earlier one. A setting added after schema 1 of the snapshot is read with
+    /// `decodeIfPresent` and the value that means "as before it existed", so that earlier runs stay readable.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        reachInvAngstrom = try container.decode(Double.self, forKey: .reachInvAngstrom)
+        maximumVectorInvAngstrom = try container.decode(Double.self, forKey: .maximumVectorInvAngstrom)
+        matrixToleranceInvAngstrom = try container.decode(Double.self, forKey: .matrixToleranceInvAngstrom)
+        pairRadiusInvAngstrom = try container.decode(Double.self, forKey: .pairRadiusInvAngstrom)
+        residualCutoffInvAngstrom = try container.decode(Double.self, forKey: .residualCutoffInvAngstrom)
+        directBeamRadiusInvAngstrom = try container.decode(Double.self, forKey: .directBeamRadiusInvAngstrom)
+        neighbourhoodRadius = try container.decode(Int.self, forKey: .neighbourhoodRadius)
+        usesNeighbourSupport = try container.decode(Bool.self, forKey: .usesNeighbourSupport)
+        minimumPositions = try container.decode(Int.self, forKey: .minimumPositions)
+        usesFittedMatrixDistortion = try container.decode(Bool.self, forKey: .usesFittedMatrixDistortion)
     }
 }
 
@@ -151,6 +173,8 @@ public struct StructurePhaseMapping: Sendable {
     let matrixReflections: [ACOMReflection]
     let candidateReflections: [[ACOMReflection]]
     let candidateSlabsInvAngstrom: [Double]
+    /// `CrystalStructure.fingerprint` of the matrix, then of each candidate, for ``snapshot``.
+    let structureFingerprints: [String]
 
     /// Which disk the matrix and the called phase claimed at one position (DiffractoKit#130): a map from the structures records
     /// no library entry, so the replay of ``PhaseVectorMatcher/claims(peaks:originX:originY:invAngstromPerPixel:settings:matrixEntry:result:library:)``
@@ -199,6 +223,33 @@ public struct StructurePhaseMapping: Sendable {
             }
             return .unexplained
         }
+    }
+}
+
+extension StructurePhaseMapping {
+    /// The map of the final verdicts: phase 0 the matrix, phase k + 1 the k-th candidate (``map``).
+    static func phaseMap(width: Int, height: Int, phaseNames: [String], verdicts: [PhaseOrientationVerdict],
+                         removedCounts: [Int]) -> PhaseMap {
+        var map = PhaseMap(width: width, height: height, matrixEntryIndex: -1, phaseNames: phaseNames, matrixPhaseIndex: 0)
+        for (i, v) in verdicts.enumerated() {
+            var r = PhaseVectorResult()
+            r.verdict = v.verdict
+            switch v.verdict {
+            case .indexed: r.phaseIndex = Int32(v.phaseIndex + 1)
+            case .matrix: r.phaseIndex = 0
+            case .notIndexed, .noData: r.phaseIndex = -1
+            }
+            r.score = Float(v.score)
+            r.matchedCount = Int32(v.matchedCount)
+            r.survivingCount = Int32(v.survivingCount)
+            r.removedCount = Int32(removedCounts[i])
+            if v.runnerUpPhaseIndex >= 0 {
+                r.runnerUpPhaseIndex = Int32(v.runnerUpPhaseIndex + 1)
+                r.runnerUpScore = Float(v.runnerUpScore)
+            }
+            map.results[i] = r
+        }
+        return map
     }
 }
 
@@ -317,26 +368,8 @@ extension PhaseVectorMatcher {
             return usableCount(residual.scan[i]) <= search.directMatrixMaximumVectors ? .matrixRemovalLeftTooFew : .noAcceptedMatch
         }
 
-        var map = PhaseMap(width: scanWidth, height: scanHeight, matrixEntryIndex: -1,
-                           phaseNames: [matrix.name] + candidates.map(\.name), matrixPhaseIndex: 0)
-        for (i, v) in two.verdicts.enumerated() {
-            var r = PhaseVectorResult()
-            r.verdict = v.verdict
-            switch v.verdict {
-            case .indexed: r.phaseIndex = Int32(v.phaseIndex + 1)
-            case .matrix: r.phaseIndex = 0
-            case .notIndexed, .noData: r.phaseIndex = -1
-            }
-            r.score = Float(v.score)
-            r.matchedCount = Int32(v.matchedCount)
-            r.survivingCount = Int32(v.survivingCount)
-            r.removedCount = Int32(residual.removedCounts[i])
-            if v.runnerUpPhaseIndex >= 0 {
-                r.runnerUpPhaseIndex = Int32(v.runnerUpPhaseIndex + 1)
-                r.runnerUpScore = Float(v.runnerUpScore)
-            }
-            map.results[i] = r
-        }
+        let map = StructurePhaseMapping.phaseMap(width: scanWidth, height: scanHeight, phaseNames: [matrix.name] + candidates.map(\.name),
+                                                 verdicts: two.verdicts, removedCounts: residual.removedCounts)
         // The residual in the input's positions: the removal keeps the order, so what it left is a subsequence of the peaks.
         let measuredResidual = correction == nil ? residual : MatrixResidualScan(
             scan: run.indices.map { measuredPeaks(run[$0], corrected: used[$0], left: residual.scan[$0]) },
@@ -351,7 +384,8 @@ extension PhaseVectorMatcher {
                                      coordinates: coordinates, correction: correction,
                                      matrixReflections: matrixCandidate.reflections,
                                      candidateReflections: phases.map(\.candidate.reflections),
-                                     candidateSlabsInvAngstrom: phases.map(\.candidate.excitationSlabInvAngstrom))
+                                     candidateSlabsInvAngstrom: phases.map(\.candidate.excitationSlabInvAngstrom),
+                                     structureFingerprints: [matrix.crystal.fingerprint] + candidates.map(\.crystal.fingerprint))
     }
 
     /// The measured peaks whose corrected positions are in `left`, a subsequence of `corrected` (one entry per measured peak).

@@ -257,6 +257,9 @@ extension CrystalStructure {
         }
     }
 
+    /// The version of the hash ``fingerprint`` is, for a store that must tell another structure from another hash.
+    package static let fingerprintVersion = 2
+
     /// SHA-256 (hex) of the structure's content: the six cell parameters, every site's atomic number, fractional
     /// position (mod 1 on a 1e-6 grid, as the translations), occupancy and displacement, the setting, and the symmetry
     /// reading (the operations, translations mod 1 on the 1e-6 grid). The grid is there so that a last-bit difference
@@ -268,7 +271,7 @@ extension CrystalStructure {
     /// the same operations have the same fingerprint). A negative zero counts as zero. Version 2 of the hash (#220): version
     /// 1 hashed the positions' bits, so a fingerprint stored by DiffractoKit 0.23.0 or earlier is not this one.
     public var fingerprint: String {
-        var bytes = Data("DiffractoKit structure fingerprint 2".utf8)
+        var bytes = Data("DiffractoKit structure fingerprint \(Self.fingerprintVersion)".utf8)
         bytes.append(0)
         for value in [cell.a, cell.b, cell.c, cell.alphaDeg, cell.betaDeg, cell.gammaDeg] { appendDouble(value, to: &bytes) }
 
