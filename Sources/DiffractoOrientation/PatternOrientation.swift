@@ -52,7 +52,7 @@ public struct IndexedOrientation: Sendable, Equatable {
     public enum Source: Sendable, Equatable {
         /// The n-th best template match (0 = the best).
         case template(Int)
-        /// The n-th candidate of the zone-axis solver.
+        /// The n-th candidate of the zone-axis solver; with a stretch, the n-th zone axis found under one.
         case solver(Int)
         /// A look-alike of the winner: the winner turned half about an in-plane axis of the pattern.
         case lookAlike
@@ -71,7 +71,7 @@ public struct IndexedOrientation: Sendable, Equatable {
     public let source: Source
     /// The detector's stretch taken out of the spots for this orientation (`PatternOrientation.index(spots:intensities:stretchLimit:)`); nil for
     /// the spots as measured. `positions` are those of the spots without it: on the detector a spot lies at `stretch.applying` times it.
-    public var stretch: PatternStretch? = nil
+    public internal(set) var stretch: PatternStretch? = nil
 }
 
 /// The answer for one pattern.
@@ -81,7 +81,7 @@ public struct PatternOrientationResult: Sendable, Equatable {
     /// Orientations more than 1° from `best` and from each other whose agreement is within the margin of the best: the pattern
     /// cannot tell them apart. Empty when the answer is unique.
     public let alternatives: [IndexedOrientation]
-    /// The zone-axis solver's own answer (verdict, ties, refusal) for the same spots.
+    /// The zone-axis solver's own answer (verdict, ties, refusal) for the same spots, `best`'s stretch taken out of them where it has one.
     public let solution: ZoneAxisSolution
     /// The stretch of `best`; an alternative can need another one (`IndexedOrientation.stretch`).
     public var stretch: PatternStretch? { best.stretch }
@@ -112,7 +112,8 @@ public struct PatternOrientation: Sendable {
         public var lookAlikeMargin: Double
         /// The tilt spread counts the tilts whose agreement is within this of the orientation's own. Default 0.005.
         public var spreadMargin: Double
-        /// `index(spots:intensities:stretchLimit:)` looks for a stretch when the spots as measured agree less than this. Default 0.95.
+        /// `index(spots:intensities:stretchLimit:)` looks for a stretch when the spots as measured agree less than this. Default 0.95:
+        /// at the default `stretchGain` no stretch could pass above 0.9, so this only saves the search.
         public var stretchBelow: Double
         /// ... and takes it when the agreement rises by at least this. Default 0.1.
         public var stretchGain: Double
@@ -232,12 +233,13 @@ public struct PatternOrientation: Sendable {
     /// `index(spots:intensities:)`, with a stretch of the pattern by the detector (its elliptical distortion) of at most `stretchLimit` (0.08: 8 %,
     /// at most 20 %) measured on the spots and taken out where that explains the pattern much better. The spots as measured stand when they already
     /// agree (F_β ≥ `Settings.stretchBelow`); a stretch replaces them only when it explains more spots, at an agreement at least
-    /// `Settings.stretchGain` higher and no lower than the solver's `minimumAgreement`. The stretches under which different zone axes explain
-    /// the positions about equally are compared on the intensities, and those that agree as well are `alternatives`, each with its own stretch.
+    /// `Settings.stretchGain` higher and no lower than the solver's `minimumAgreement`. Where several zone axes explain the positions, each under
+    /// a stretch of its own, the intensities rank them, and those that agree about as well are `alternatives`.
     ///
-    /// The scale (Å⁻¹ per pixel) must be right within the solver's scale window first. A stretch is one more freedom: it can bring a zone
-    /// axis or a crystal with a nearly equal plane lattice onto the pattern, and more spots of the same plane do not rule that out
-    /// (docs/parity.md P62). Show it with the answer.
+    /// The scale (Å⁻¹ per pixel) must be right within the solver's scale window first. A stretch is one more freedom, and more spots of the same
+    /// plane do not take it away (docs/parity.md P62): it can bring a zone axis or a crystal with a nearly equal plane lattice onto the
+    /// pattern, so show it with the answer. It can also make one zone axis look like another that is not stretched ([100] and [001] of a
+    /// tetragonal cell near cubic): the plain answer then stands, without a stretch and possibly not flagged. A ring standard tells.
     public func index(spots: [SIMD2<Double>], intensities: [Double], stretchLimit: Double) -> PatternOrientationResult? {
         guard let plain = index(spots: spots, intensities: intensities) else { return stretched(spots, intensities, limit: stretchLimit, over: nil) }
         guard plain.best.positions.agreement < settings.stretchBelow else { return plain }
@@ -254,24 +256,27 @@ public struct PatternOrientation: Sendable {
             r.positions.agreement >= floor && r.positions.matched > (plain?.best.positions.matched ?? 0)
         }
         // Each zone and its half turn on the intensities, the best first; equal ones keep the order of the positions' agreement.
-        let refined = solver.stretchedZones(of: q, limit: limit).flatMap { zone in
+        let refined = solver.stretchedZones(of: q, limit: limit).enumerated().flatMap { n, zone in
             let undo = zone.stretch.removing
-            return refine(zone.orientation, scale: zone.scale, source: .solver(0), q: q.map { undo * $0 }, intensity: intensity)
+            return refine(zone.orientation, scale: zone.scale, source: .solver(n), q: q.map { undo * $0 }, intensity: intensity)
                 .map { with(zone.stretch, $0) }.filter(isBetter)
         }.enumerated().sorted { a, b in
             a.element.agreement != b.element.agreement ? a.element.agreement > b.element.agreement : a.offset < b.offset
         }.map(\.element)
-        guard let stretch = refined.first?.stretch else { return nil }
+        guard let first = refined.first, let stretch = first.stretch else { return nil }
         // The winner's stretch once through every step, for the starts and look-alikes the zone alone does not have.
-        let undo = stretch.removing
-        guard let round = index(spots: q.map { undo * $0 }, intensities: intensity), isBetter(round.best) else { return nil }
-        let best = with(stretch, round.best)
-        var alternatives = round.alternatives.map { with(stretch, $0) }
-        for r in refined where r.agreement >= best.agreement - settings.stretchMargin {
-            if ([best] + alternatives).allSatisfy({ solver.angle(between: $0.orientation, and: r.orientation, includingHalfTurn: false) > Double.pi / 180 }),
-               let own = r.stretch?.removing {
-                alternatives.append(withSpread(r, q: q.map { own * $0 }, intensity: intensity))
-            }
+        let undo = stretch.removing, flat = q.map { undo * $0 }
+        guard let round = index(spots: flat, intensities: intensity) else { return nil }
+        var others = ([round.best] + round.alternatives).map { with(stretch, $0) }
+        // That pass ranks on the intensities alone: its best can fall under the rules above, and is then named beside the zone that keeps them.
+        let best = isBetter(round.best) ? others.removeFirst() : withSpread(first, q: flat, intensity: intensity)
+        others += refined.filter { $0.agreement >= best.agreement - settings.stretchMargin }
+        var alternatives: [IndexedOrientation] = []
+        for r in others {
+            guard let own = r.stretch?.removing, ([best] + alternatives).allSatisfy({
+                solver.angle(between: $0.orientation, and: r.orientation, includingHalfTurn: false) > Double.pi / 180
+            }) else { continue }
+            alternatives.append(r.tiltSpread.isNaN ? withSpread(r, q: q.map { own * $0 }, intensity: intensity) : r)
         }
         return PatternOrientationResult(best: best, alternatives: alternatives, solution: round.solution)
     }

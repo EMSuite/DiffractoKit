@@ -102,7 +102,7 @@ import DiffractoOrientation
         #expect(Self.indexer.index(spots: measured, intensities: intensities, stretchLimit: 0.02) == plain)
     }
 
-    /// The rules a stretch must pass, each at its edge: the gain in agreement, the solver's own least agreement, and more spots explained.
+    /// The rules a stretch must pass, each at its edge: the gain in agreement and the solver's own least agreement.
     @Test func aStretchThatGainsTooLittleIsNotTaken() throws {
         let truth = try CrystalOrientation(zoneAxis: SIMD3(0, 1, 1), inPlaneAngle: 0.4, cell: Self.aluminium.cell)
         let (spots, intensities) = try Self.planted(truth)
@@ -130,24 +130,24 @@ import DiffractoOrientation
         #expect(loose.index(spots: mixed, intensities: weights, stretchLimit: 0.08)?.stretch != nil)
     }
 
-    /// A tetragonal cell near cubic (indium, c/a 1.076): under a stretch of a few percent its [100] and [001] patterns lie on each other to
-    /// the last spot, so the positions cannot choose. The answer is right, or names the other zone axis beside it with its own stretch.
-    @Test(arguments: [(SIMD3(1, 0, 0), 1.03, 0.5), (SIMD3(0, 0, 1), 1.05, 1.9), (SIMD3(1, 0, 1), 1.02, 2.7), (SIMD3(1, 1, 1), 1.03, 0.35)])
-    func aZoneAxisTheStretchCanHideIsRightOrNamed(_ zone: SIMD3<Int>, _ ratio: Double, _ axis: Double) throws {
-        let fcc = [SIMD3(0.0, 0, 0), SIMD3(0, 0.5, 0.5), SIMD3(0.5, 0, 0.5), SIMD3(0.5, 0.5, 0)]
-        let indium = CrystalStructure.detectingSymmetry(cell: UnitCell(a: 4.599, b: 4.599, c: 4.947, alphaDeg: 90, betaDeg: 90, gammaDeg: 90),
-                                                        sites: fcc.map { AtomSite(z: 49, fractional: $0) }, conventional: false)
-        let indexer = try PatternOrientation(structure: indium, volts: 200_000)
-        for tilt in [0.0, 1.0] {
-            let truth = try CrystalOrientation(zoneAxis: zone, inPlaneAngle: 0.8, cell: indium.cell).tilted(by: SIMD2(0.6, -0.4) * tilt * Self.degree)
-            let p = try SpotPattern.simulate(indium, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(40)
-            let stretch = PatternStretch(ratio: ratio, axisRad: axis)
-            let r = try #require(indexer.index(spots: p.map { stretch.applying * $0.position }, intensities: p.map(\.intensity), stretchLimit: 0.08))
-            let near = try #require(([r.best] + r.alternatives).first {
-                indexer.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) <= 2 * Self.degree
-            }, "\(zone) tilt \(tilt): best \(r.best.positions.zoneAxis), \(r.alternatives.count) alternatives")
-            #expect(abs((near.stretch?.ratio ?? 1) - ratio) <= 5e-3)
-        }
+    /// Tetragonal cells near cubic: under a stretch of a few percent their [100] and [001] patterns lie on each other to the last spot, so
+    /// the positions cannot choose and the intensities must. On iron (martensite, c/a 1.046) the first zone the positions give is the
+    /// wrong one; on indium (c/a 1.076) the right one.
+    @Test(arguments: [(26, SIMD3(1, 0, 0), 1.02, 0.0), (26, SIMD3(1, 0, 0), 1.02, 0.39), (26, SIMD3(0, 0, 1), 1.02, 0.0), (26, SIMD3(0, 0, 1), 1.02, 0.39),
+                      (49, SIMD3(1, 0, 0), 1.03, 0.5), (49, SIMD3(0, 0, 1), 1.05, 1.9), (49, SIMD3(1, 1, 1), 1.03, 0.35)])
+    func aZoneAxisTheStretchCanHideIsRightOrNamed(_ z: Int, _ zone: SIMD3<Int>, _ ratio: Double, _ axis: Double) throws {
+        let fcc = [SIMD3(0.0, 0, 0), SIMD3(0, 0.5, 0.5), SIMD3(0.5, 0, 0.5), SIMD3(0.5, 0.5, 0)], bcc = [SIMD3(0.0, 0, 0), SIMD3(0.5, 0.5, 0.5)]
+        let (a, c, atoms) = z == 26 ? (2.85, 2.98, bcc) : (4.599, 4.947, fcc)
+        let crystal = CrystalStructure.detectingSymmetry(cell: UnitCell(a: a, b: a, c: c, alphaDeg: 90, betaDeg: 90, gammaDeg: 90),
+                                                         sites: atoms.map { AtomSite(z: z, fractional: $0) }, conventional: false)
+        let indexer = try PatternOrientation(structure: crystal, volts: 200_000)
+        let truth = try CrystalOrientation(zoneAxis: zone, inPlaneAngle: 0.8, cell: crystal.cell).tilted(by: SIMD2(0.6, -0.4) * Self.degree)
+        let p = try SpotPattern.simulate(crystal, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(40)
+        let stretch = PatternStretch(ratio: ratio, axisRad: axis).applying
+        let r = try #require(indexer.index(spots: p.map { stretch * $0.position }, intensities: p.map(\.intensity), stretchLimit: 0.08))
+        let off = indexer.solver.angle(between: r.best.orientation, and: truth, includingHalfTurn: false)
+        #expect(off <= 2 * Self.degree, "\(zone): best \(r.best.positions.zoneAxis), \(off / Self.degree)° off, \(r.alternatives.count) alternatives")
+        #expect(abs((r.stretch?.ratio ?? 1) - ratio) <= 5e-3)
     }
 
     @Test func refusals() throws {
