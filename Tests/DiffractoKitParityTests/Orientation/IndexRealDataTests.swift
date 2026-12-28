@@ -71,6 +71,7 @@ struct IndexRealDataTests {
         let structure = CrystalStructure.detectingSymmetry(cell: cell, sites: sites, conventional: false)
         let indexer = try PatternOrientation(structure: structure, volts: f.volts)
         let solver = indexer.solver, power = indexer.settings.tilt.intensityPower
+        let margin = indexer.settings.tilt.detectionMargin
         let degree = Double.pi / 180, near = 3 * degree
         var counts = (agree: 0, twin: 0, better: 0, flagged: 0, refused: 0, cases: 0)
         var gaps: [Double] = []
@@ -97,7 +98,7 @@ struct IndexRealDataTests {
             let fitted = solver.fit(py, spots: spots)
             let pyAgreement = fitted.map {
                 solver.intensityAgreement(of: $0.orientation, scale: $0.scale, spots: spots, intensities: intensities,
-                                          intensityPower: power)
+                                          intensityPower: power, detectionMargin: margin)
             } ?? -1
             let better = r.best.agreement >= pyAgreement - 1e-9
             if better { counts.better += 1 }

@@ -5,9 +5,11 @@
 //
 //  Lineage: search-match on d-spacings (Hanawalt, Rinn and Frevel, Ind. Eng. Chem. Anal. Ed. 10 (1938) 457) as done for
 //  electron rings in ProcessDiffraction (Lábár, Ultramicroscopy 103 (2005) 237) and CrysTBox (Klinger and Jäger, J. Appl.
-//  Cryst. 48 (2015) 2012), and multi-phase matching for spots as in py4DSTEM. No package in the pinned stack ranks phases
-//  from a list, so there is no Python reference: every number per candidate is one the kit already computes for one phase
-//  (the kinematic ring list of `kinematicReflections`; the zone-axis solver's scale window, tolerance and agreement), and the
+//  Cryst. 48 (2015) 2012), and multi-phase matching for spots as in py4DSTEM. No package in the pinned stack
+//  ranks phases on rings; on spots py4DSTEM's `CrystalPhase.quantify_single_pattern(single_phase=True)` picks one crystal, the
+//  one whose matched orientation leaves the least of the pattern unexplained, and stands beside this ranking on patterns with
+//  dynamical intensities (docs/parity.md P64). Every number per candidate is one the kit already computes for one phase (the
+//  kinematic ring list of `kinematicReflections`; the zone-axis solver's scale window, tolerance and agreement), and the
 //  order is the rule written below.
 //
 //  RINGS. For each candidate the scale s (measured |q| over the candidate's |g|) is fitted inside the solver's window: every

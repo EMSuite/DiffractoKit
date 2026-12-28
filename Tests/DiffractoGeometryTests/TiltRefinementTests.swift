@@ -42,6 +42,49 @@ import DiffractoScattering
         #expect(planted >= result.best.agreement - 1e-3)
     }
 
+    /// A predicted spot too weak to have been measured is no evidence against an orientation; a strong one that is missing is.
+    @Test func onlyAPredictedSpotThatWouldHaveBeenSeenCountsAsMissing() throws {
+        let truth = try CrystalOrientation(zoneAxis: SIMD3(1, 1, 2), inPlaneAngle: 0.3, cell: Self.aluminium.cell)
+            .tilted(by: SIMD2(0.02, -0.01))
+        let pattern = try SpotPattern.simulate(Self.aluminium, orientation: truth, volts: 200_000, kMax: 1.5)
+        let solver = try ZoneAxisSolver(structure: Self.aluminium, volts: 200_000, kMax: 1.6)
+        func agreement(_ kept: [SimulatedSpot], _ margin: Double) -> Double {
+            solver.intensityAgreement(of: truth, scale: 1, spots: kept.map(\.position), intensities: kept.map(\.intensity),
+                                      detectionMargin: margin)
+        }
+        let ranked = pattern.spots.sorted { $0.intensity > $1.intensity }
+        let strong = Array(ranked.prefix(ranked.count / 2))
+        #expect(agreement(strong, 0) < 0.99, "every prediction counts: the weak half lowers C")
+        #expect(agreement(strong, 1) > 1 - 1e-9, "what lies below the weakest measured spot does not")
+        let withoutThird = strong.enumerated().filter { $0.offset != 2 }.map(\.element)
+        #expect(agreement(withoutThird, 1) < 0.99, "a strong missing spot counts")
+        #expect(!ZoneAxisSolver.TiltSettings(detectionMargin: -1).isValid)
+        #expect(!ZoneAxisSolver.TiltSettings(detectionMargin: .nan).isValid)
+    }
+
+    /// The default margin, 16: a missing spot counts when it is over 16 times the weakest measured one. Spots of one
+    /// brightness span less than that, so there no missing spot counts (the known limit in TiltRefinement.swift).
+    @Test func atTheDefaultMarginAMissingSpotCountsFromSixteenTimesTheWeakest() throws {
+        let truth = try CrystalOrientation(zoneAxis: SIMD3(1, 1, 2), inPlaneAngle: 0.3, cell: Self.aluminium.cell)
+            .tilted(by: SIMD2(0.02, -0.01))
+        let pattern = try SpotPattern.simulate(Self.aluminium, orientation: truth, volts: 200_000, kMax: 1.5)
+        let solver = try ZoneAxisSolver(structure: Self.aluminium, volts: 200_000, kMax: 1.6)
+        func agreement(_ kept: [SimulatedSpot], _ intensity: (SimulatedSpot) -> Double) -> Double {
+            solver.intensityAgreement(of: truth, scale: 1, spots: kept.map(\.position), intensities: kept.map(intensity))
+        }
+        let ranked = pattern.spots.sorted { $0.intensity > $1.intensity }
+        let measured = ranked.filter { $0.intensity > ranked[0].intensity / 1000 }
+        let weakest = try #require(measured.last).intensity
+        func without(_ i: Int) -> [SimulatedSpot] { measured.indices.filter { $0 != i }.map { measured[$0] } }
+        let above = try #require(measured.lastIndex { $0.intensity > 20 * weakest })
+        let below = try #require(measured.firstIndex { $0.intensity < 12 * weakest })
+        try #require(above > 0 && below < measured.count - 1)
+        #expect(agreement(without(above), \.intensity) < 1 - 1e-4, "\(measured[above].intensity / weakest) times the weakest")
+        #expect(agreement(without(below), \.intensity) > 1 - 1e-9, "\(measured[below].intensity / weakest) times the weakest")
+        let few = Array(measured.prefix(4))
+        #expect(few.count == 4 && agreement(few) { _ in 1 } > 0.95, "four equal spots: the missing rest does not count")
+    }
+
     @Test func refusals() throws {
         let solver = try ZoneAxisSolver(structure: Self.aluminium, volts: 200_000, kMax: 1.6)
         let o = try CrystalOrientation(zoneAxis: SIMD3(0, 0, 1), cell: Self.aluminium.cell)

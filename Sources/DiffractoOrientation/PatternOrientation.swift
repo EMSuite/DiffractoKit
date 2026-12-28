@@ -79,7 +79,9 @@ public struct PatternOrientationResult: Sendable, Equatable {
     public let solution: ZoneAxisSolution
 
     /// The answer is flagged: an alternative exists (the pattern cannot tell orientations apart), or the tilt is spread wider
-    /// than the limit (the intensities fix it poorly). On the planted sets no answer more than 2° off was unflagged.
+    /// than the limit (the intensities fix it poorly). On the kinematic planted sets (P45, P59) no answer more than 2° off is
+    /// unflagged. A foil's dynamical intensities are harder: of the unflagged answers on simulated 300 Å foils (P64) about one
+    /// in four is more than 2° off with a parallel beam, one in thirty with 1° of precession.
     public func isFlagged(tiltSpreadLimit: Double = PatternOrientation.Settings.defaultTiltSpreadLimit) -> Bool {
         !alternatives.isEmpty || !(best.tiltSpread <= tiltSpreadLimit)
     }
@@ -224,7 +226,8 @@ public struct PatternOrientation: Sendable {
             var o = tilted.orientation, sc = s1, c = tilted.agreement
             if let again = solver.fit(tilted.orientation, scale: s1, spots: q) {
                 let c3 = solver.intensityAgreement(of: again.orientation, scale: again.scale, spots: q, intensities: intensity,
-                                                   intensityPower: settings.tilt.intensityPower)
+                                                   intensityPower: settings.tilt.intensityPower,
+                                                   detectionMargin: settings.tilt.detectionMargin)
                 if c3 >= c { o = again.orientation; sc = again.scale; c = c3 }
             }
             guard let positions = solver.fit(o, scale: sc, spots: q) else { continue }
