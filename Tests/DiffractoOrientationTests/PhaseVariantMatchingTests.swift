@@ -148,7 +148,7 @@ import DiffractoOrientation
         let s = try Self.setup()
         let match = s.match(Self.pixels(s.matrixSpots + s.spots(0)), pairRadius: .infinity)
         #expect(match.ownVectorCount > 0 && !match.candidates.isEmpty)
-        #expect(match.candidates.allSatisfy { $0.matchedCount == match.vectorCount })
+        #expect(match.candidates.allSatisfy { $0.matchedCount == match.vectorCount && $0.matchedOwnCount == match.ownVectorCount })
     }
 
     /// The two entries of the call on a finished map: the planted scan, and the scan stretched by 3 % and mapped with the

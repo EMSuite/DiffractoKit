@@ -148,18 +148,19 @@ import DiffractoOrientation
 
     /// A run of schema 1 written out by hand, four positions, one of each verdict: the names, types, order and meaning of what a
     /// file holds. A run stored by an earlier kit has to be read as it was written, so a failure here is a change of the file
-    /// format: raise the schema version and keep this test. No two columns, settings or matrix elements hold the same values, and
-    /// every one is asserted after reading, so that none can trade places with another unseen.
-    /// Mutations: a column or a JSON key renamed, two columns or two settings swapped in writer and reader, the raw values of two
-    /// verdicts or two reasons swapped, the matrices stored row by row, the Euler angles in another order.
+    /// format: raise the schema version and keep this test. No two columns of one type, settings or matrix elements hold the same
+    /// values, no setting is at its default (the two flags in turn, by a second header), and every one is asserted after reading,
+    /// so that none can trade places with another or go unread unseen. The numbers are made up for that: no run gives them.
+    /// Mutations: a column or a JSON key renamed, a setting not read, two columns or two settings swapped in writer and reader, the
+    /// raw values of two verdicts or two reasons swapped, the matrices stored row by row, the Euler angles in another order.
     static let header1 = #"""
         {"schemaVersion": 1, "width": 4, "height": 1, "phaseNames": ["Al", "beta''"],
          "structureFingerprints": ["e996c6a7cc622bcd5691751fd61cddebf76bb8d278911cc31ca55456bc9a038a",
                                    "c3952ea1a82419ea10076691e856be61fd3766d1df27b416e288343c2ca438f3"],
          "fingerprintVersion": 2, "reflectionCounts": [26, 342], "excitationSlabsInvAngstrom": [0.04],
          "settings": {"reachInvAngstrom": 0.75, "maximumVectorInvAngstrom": 0.7, "matrixToleranceInvAngstrom": 0.021,
-                      "pairRadiusInvAngstrom": 0.022, "residualCutoffInvAngstrom": 0.07, "directBeamRadiusInvAngstrom": 0.15,
-                      "neighbourhoodRadius": 2, "usesNeighbourSupport": false, "minimumPositions": 11, "usesFittedMatrixDistortion": true},
+                      "pairRadiusInvAngstrom": 0.022, "residualCutoffInvAngstrom": 0.06, "directBeamRadiusInvAngstrom": 0.14,
+                      "neighbourhoodRadius": 3, "usesNeighbourSupport": false, "minimumPositions": 11, "usesFittedMatrixDistortion": true},
          "originX": 63.5, "originY": 62.25, "invAngstromPerPixel": 0.012, "regularizedPositionCount": 3,
          "matrixDistortion": {"affine": [1.01, 0.002, -0.003, 0.99], "pairCount": 77, "residualInvAngstrom": 0.004,
                               "residualWithoutStretchInvAngstrom": 0.009},
@@ -209,13 +210,19 @@ import DiffractoOrientation
         settings.maximumVectorInvAngstrom = 0.7
         settings.matrixToleranceInvAngstrom = 0.021
         settings.pairRadiusInvAngstrom = 0.022
-        settings.residualCutoffInvAngstrom = 0.07
-        settings.directBeamRadiusInvAngstrom = 0.15
-        settings.neighbourhoodRadius = 2
+        settings.residualCutoffInvAngstrom = 0.06
+        settings.directBeamRadiusInvAngstrom = 0.14
+        settings.neighbourhoodRadius = 3
         settings.usesNeighbourSupport = false
         settings.minimumPositions = 11
         settings.usesFittedMatrixDistortion = true
         #expect(header.settings == settings)
+        // Both flags are off by default, so each has to be read once as on: here the other one.
+        let flags = Self.header1.replacingOccurrences(of: #""usesNeighbourSupport": false"#, with: #""usesNeighbourSupport": true"#)
+            .replacingOccurrences(of: #""usesFittedMatrixDistortion": true"#, with: #""usesFittedMatrixDistortion": false"#)
+        settings.usesNeighbourSupport = true
+        settings.usesFittedMatrixDistortion = false
+        #expect(try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(flags.utf8)).settings == settings)
         #expect(header.originX == 63.5 && header.originY == 62.25 && header.invAngstromPerPixel == 0.012)
         #expect(run.map.width == 4 && run.map.height == 1 && run.map.phaseNames == ["Al", "beta''"] && run.regularizedPositionCount == 3)
         let distortion = try #require(run.matrixDistortion)
