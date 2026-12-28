@@ -131,6 +131,10 @@ import DiffractoOrientation
         #expect(refusal { $0.columns["was_run"] = .uint8([UInt8](repeating: 2, count: run.wasRun.count)) } == .malformed("was_run holds more than yes and no"))
         #expect(refusal { $0.header.invAngstromPerPixel = 0 } == .malformed("the calibration"))
         #expect(refusal { $0.header.originX = .nan } == .malformed("the calibration"))
+        #expect(refusal { $0.header.originY = .infinity } == .malformed("the calibration"))
+        for scale in [-0.01, .nan, .infinity] { #expect(refusal { $0.header.invAngstromPerPixel = scale } == .malformed("the calibration")) }
+        // The structures would refuse these too, in words that blame the structure.
+        for reach in [0, -1, 4.001, .nan, .infinity] { #expect(refusal { $0.header.settings.reachInvAngstrom = reach } == .malformed("the reach")) }
         let indexed = try #require(run.classification.verdicts.firstIndex { $0.verdict == .indexed })
         #expect(refusal {
             $0.columns["verdict.orientation_present"] = .uint8([UInt8](repeating: 0, count: run.wasRun.count))
@@ -172,6 +176,9 @@ import DiffractoOrientation
         #expect(refusal { $0.header.matrixDistortion?.affine = [1, 0] } == .malformed("the matrix distortion"))
         #expect(refusal { $0.header.matrixDistortion?.affine = [1, 2, 2, 4] } == .malformed("the matrix distortion"))
         #expect(refusal { $0.header.matrixDistortion?.pairCount = -1 } == .malformed("the matrix distortion"))
+        // Without the setting no run has a distortion; without a distortion the setting is no fault: nothing could be fitted.
+        #expect(refusal { $0.header.settings.usesFittedMatrixDistortion = false } == .malformed("the matrix distortion"))
+        #expect(refusal { $0.header.matrixDistortion = nil } == nil)
         for name in ["matrix.orientation", "verdict.orientation", "free_search.orientation", "relationship.relation", "relationship.variant"] {
             guard case .float64(let good)? = Self.columns1[name] else { Issue.record("\(name)"); continue }
             #expect(refusal(name, .float64(good)) == nil)
@@ -184,6 +191,14 @@ import DiffractoOrientation
             guard case .float64(let good) = column else { continue }
             #expect(refusal(name, .float32(good.map(Float.init))) == .malformed("the type of \(name)"))
         }
+        // Phases and codes that are not there. Without the first check the phase map is asked for a third candidate.
+        for bad: Int32 in [2, -2] {
+            #expect(refusal("verdict.runner_up_phase", .int32([-1, 0, bad, 0])) == .malformed("verdict.runner_up_phase at position 2"))
+            #expect(refusal("free_search.runner_up_phase", .int32([0, bad, 0, -1])) == .malformed("free_search.runner_up_phase at position 1"))
+        }
+        #expect(refusal("verdict.phase", .int32([-1, -1, -1, -1])) == .malformed("verdict.phase at position 1"))
+        #expect(refusal("free_search.phase", .int32([-1, 0, -1, -1])) == .malformed("free_search.phase at position 2"))
+        #expect(refusal("no_phase_reason", .uint8([7, 255, 0, 255])) == .malformed("no_phase_reason 7"))
         let apart = StructurePhaseMapping.Snapshot.RestoreError.malformed("the verdict and the reason at position 1 do not go together")
         #expect(refusal("no_phase_reason", .uint8([1, 2, 0, 255])) == apart)
         #expect(refusal("no_phase_reason", .uint8([1, 255, 255, 255])) != nil)
