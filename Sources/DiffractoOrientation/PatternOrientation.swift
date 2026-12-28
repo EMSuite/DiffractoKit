@@ -52,7 +52,8 @@ public struct IndexedOrientation: Sendable, Equatable {
     public enum Source: Sendable, Equatable {
         /// The n-th best template match (0 = the best).
         case template(Int)
-        /// The n-th candidate of the zone-axis solver; with a stretch, the n-th zone axis found under one.
+        /// The n-th candidate of the zone-axis solver (`PatternOrientationResult.solution`). With a stretch it can also be the n-th zone axis
+        /// of the search for one, a list the answer does not carry: n then says only how well the positions fitted among those.
         case solver(Int)
         /// A look-alike of the winner: the winner turned half about an in-plane axis of the pattern.
         case lookAlike
@@ -76,10 +77,12 @@ public struct IndexedOrientation: Sendable, Equatable {
 
 /// The answer for one pattern.
 public struct PatternOrientationResult: Sendable, Equatable {
-    /// The orientation of the best intensity agreement.
+    /// The orientation of the best intensity agreement. With a stretch, of those whose positions gain enough by it: an alternative can then
+    /// agree better on the intensities and explain fewer spots.
     public let best: IndexedOrientation
-    /// Orientations more than 1° from `best` and from each other whose agreement is within the margin of the best: the pattern
-    /// cannot tell them apart. Empty when the answer is unique.
+    /// Orientations more than 1° from `best` and from each other whose agreement is within the margin of the best (`TiltSettings.ambiguityMargin`,
+    /// and `Settings.stretchMargin` for a zone axis under another stretch), or above it with a stretch: the pattern cannot tell them apart.
+    /// Empty when the answer is unique.
     public let alternatives: [IndexedOrientation]
     /// The zone-axis solver's own answer (verdict, ties, refusal) for the same spots, `best`'s stretch taken out of them where it has one.
     public let solution: ZoneAxisSolution
@@ -268,8 +271,16 @@ public struct PatternOrientation: Sendable {
         let undo = stretch.removing, flat = q.map { undo * $0 }
         guard let round = index(spots: flat, intensities: intensity) else { return nil }
         var others = ([round.best] + round.alternatives).map { with(stretch, $0) }
-        // That pass ranks on the intensities alone: its best can fall under the rules above, and is then named beside the zone that keeps them.
-        let best = isBetter(round.best) ? others.removeFirst() : withSpread(first, q: flat, intensity: intensity)
+        // That pass ranks on the intensities alone: with a second grain its best can fall under the rules above. It is then named beside the zone
+        // that keeps them, unless that zone fits the spots as measured about as well: then nothing says the detector stretches the pattern.
+        let best: IndexedOrientation
+        if isBetter(round.best) {
+            best = others.removeFirst()
+        } else {
+            let asMeasured = solver.fit(first.orientation, scale: first.scale, spots: q)?.agreement ?? 0
+            guard first.positions.agreement >= asMeasured + settings.stretchGain else { return nil }
+            best = withSpread(first, q: flat, intensity: intensity)
+        }
         others += refined.filter { $0.agreement >= best.agreement - settings.stretchMargin }
         var alternatives: [IndexedOrientation] = []
         for r in others {
