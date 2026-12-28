@@ -130,24 +130,28 @@ import DiffractoOrientation
         #expect(loose.index(spots: mixed, intensities: weights, stretchLimit: 0.08)?.stretch != nil)
     }
 
-    /// A grain whose spots a few of a second grain join: the intensities alone prefer an orientation that explains fewer spots. As measured no
-    /// stretch is reported, and the plain answer stands; under a stretch of 5 % the grain comes back with it, the other named beside it.
-    /// Red before: ratio 1.0003 on the first; without the zone kept over the last pass, none on the second.
-    @Test(arguments: [(16, 6), (24, 10), (40, 10)])
-    func aSecondGrainIsNoStretch(_ count: Int, _ added: Int) throws {
+    /// A grain whose spots a few of a second grain join. As measured no stretch is reported, and the plain answer stands; under a stretch of 5 %
+    /// the grain comes back with it. Compared as amplitudes (I^0.5 with every missing spot counted, the tilt up to 0.30.0) the intensities alone
+    /// prefer an orientation that explains fewer spots, which is then named beside the grain; the tilt's own weighting picks the grain.
+    /// Red before: ratio 1.0003 on the first; without the zone kept over the last pass, none on the second (both as amplitudes).
+    @Test(arguments: [(16, 6), (24, 10), (40, 10)], [false, true])
+    func aSecondGrainIsNoStretch(_ grains: (Int, Int), _ amplitudes: Bool) throws {
+        let (count, added) = grains
+        let indexer = amplitudes ? try PatternOrientation(structure: Self.aluminium, volts: 200_000, settings: .init(tilt: .init(intensityPower: 0.5, detectionMargin: 0)))
+            : Self.indexer
         let truth = try CrystalOrientation(zoneAxis: SIMD3(0, 0, 1), inPlaneAngle: 0.3, cell: Self.aluminium.cell).tilted(by: SIMD2(1.4, -0.4) * Self.degree)
         let second = try CrystalOrientation(zoneAxis: SIMD3(0, 1, 1), inPlaneAngle: 1.0, cell: Self.aluminium.cell).tilted(by: SIMD2(-0.5, 0.9) * Self.degree)
         let one = try Self.planted(truth), other = try Self.planted(second)
         let spots = Array(one.spots.prefix(count) + other.spots.prefix(added))
         let intensities = Array(one.intensities.prefix(count) + other.intensities.prefix(added))
-        let plain = try #require(Self.indexer.index(spots: spots, intensities: intensities))
-        #expect(Self.indexer.index(spots: spots, intensities: intensities, stretchLimit: 0.08) == plain)
+        let plain = try #require(indexer.index(spots: spots, intensities: intensities))
+        #expect(indexer.index(spots: spots, intensities: intensities, stretchLimit: 0.08) == plain)
 
         let stretch = PatternStretch(ratio: 1.05, axisRad: 0.7)
-        let r = try #require(Self.indexer.index(spots: spots.map { stretch.applying * $0 }, intensities: intensities, stretchLimit: 0.08))
+        let r = try #require(indexer.index(spots: spots.map { stretch.applying * $0 }, intensities: intensities, stretchLimit: 0.08))
         #expect(abs(try #require(r.stretch).ratio - 1.05) <= 1e-3)
         #expect(Self.error(r, truth).best <= 1 * Self.degree)
-        #expect(r.alternatives.contains { $0.agreement > r.best.agreement && $0.positions.matched < r.best.positions.matched })
+        #expect(!amplitudes || r.alternatives.contains { $0.agreement > r.best.agreement && $0.positions.matched < r.best.positions.matched })
     }
 
     /// Tetragonal cells near cubic: under a stretch of a few percent their [100] and [001] patterns lie on each other to the last spot, so
