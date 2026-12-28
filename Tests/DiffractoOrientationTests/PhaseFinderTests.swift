@@ -142,10 +142,49 @@ import DiffractoKitTestSupport
         let ranked = try PhaseFinder.rank(spots: spots, candidates: few, volts: volts)
         for s in ranked {
             let best = try ZoneAxisSolver(structure: few[s.candidate], volts: volts).solve(spots).candidates.first
-            #expect(s.best == best && s.explained == (best?.matched ?? 0) && s.agreement == (best?.agreement ?? 0))
-            #expect(s.measured == spots.count)
+            #expect(s.best == best && s.explained == (best?.matched ?? 0) && s.measured == spots.count)
+            // the solver's F_β (β = 1.5), its recall with the spots double diffraction reaches
+            let p = best?.precision ?? 0, r = Double(s.explained + s.doubleDiffraction) / Double(spots.count)
+            #expect(abs(s.agreement - (p + r > 0 ? 3.25 * p * r / (2.25 * p + r) : 0)) < 1e-12)
+            if s.doubleDiffraction == 0 { #expect(s.agreement == (best?.agreement ?? 0)) }
         }
         #expect(ranked.filter { $0.tie == ranked[0].tie }.contains { $0.candidate == 0 }, "\(ranked.map { ($0.candidate, $0.agreement) })")
         #expect(throws: PhaseFinderError.self) { try PhaseFinder.rank(spots: [SIMD2(0.1, 0)], candidates: few, volts: volts) }
+    }
+
+    /// Silicon down [110] with the forbidden 002 and 222 spots that double diffraction adds in every real foil. GaAs allows
+    /// them, and its lattice fits at a scale of 1.035 to 1.04: with a free scale it must not stand alone (#308).
+    @Test func doubleDiffractionIsNoEvidenceAgainstThePhase() throws {
+        let volts = 200_000.0, silicon = CrystalPresets.silicon
+        let fcc: [SIMD3<Double>] = [[0, 0, 0], [0.5, 0.5, 0], [0.5, 0, 0.5], [0, 0.5, 0.5]]
+        let gaAs = CrystalPresets.structure(a: 5.6533, b: 5.6533, c: 5.6533, sites: fcc.map { AtomSite(z: 31, fractional: $0) }
+            + fcc.map { p in let f = p + SIMD3(repeating: 0.25); return AtomSite(z: 33, fractional: f - f.rounded(.down)) })
+        let o = try CrystalOrientation(zoneAxis: SIMD3(1, 1, 0), inPlaneAngle: 0.4, cell: silicon.cell)
+        let simulator = try SpotPatternSimulator(structure: silicon, kMax: 1.2)
+        let foil = try DoubleDiffraction.spots(simulator: simulator, orientation: o, volts: volts)
+        let strongest = foil.patterns[0].spots.map(\.intensity).max()!
+        let allowed = foil.patterns[0].spots.filter { $0.intensity >= 1e-3 * strongest }.map(\.position)
+        let forbidden = foil.added.map(\.position)
+        #expect(allowed.count >= 20 && forbidden.count >= 6)
+        let spots = allowed + forbidden
+
+        for window in [0.03, 0.0] {
+            let ranked = try PhaseFinder.rank(spots: spots, candidates: [gaAs, silicon], volts: volts,
+                                              solverSettings: .init(scaleWindow: window))
+            #expect(ranked[0].candidate == 1 && abs(ranked[0].scale - 1) < 1e-3, "window \(window)")
+            #expect(ranked[0].explained == allowed.count && ranked[0].doubleDiffraction == forbidden.count)
+            #expect(ranked[0].agreement > ranked[0].best!.agreement)
+            // GaAs is a tie while the scale is free, and out when it is held
+            #expect(ranked[1].doubleDiffraction == 0 && (ranked[1].tie == ranked[0].tie) == (window > 0), "window \(window)")
+        }
+        // a direct beam left among the spots moves no count
+        let withBeam = try PhaseFinder.rank(spots: [SIMD2(0, 0)] + spots, candidates: [silicon], volts: volts)
+        #expect(withBeam[0].explained == allowed.count && withBeam[0].doubleDiffraction == forbidden.count)
+
+        // Only reflections of the crystal's own lattice are excused: a cell twice as large leaves spots at half positions,
+        // which no sum of two silicon reflections reaches.
+        let foreign = allowed.prefix(8).map { 0.5 * $0 }
+        let mixed = try PhaseFinder.rank(spots: allowed + foreign, candidates: [silicon], volts: volts)
+        #expect(mixed[0].explained == allowed.count && mixed[0].doubleDiffraction < foreign.count)
     }
 }

@@ -112,7 +112,7 @@ Live:
   (beta'', theta' and T1 in Al: 12, 3 and 4).
 - The phase finder (`PhaseFinder`): candidate phases ranked on one ring or spot pattern by the numbers ring indexing and
   the zone-axis solver already compute, with ties where the pattern cannot tell phases apart; ranked evidence, never a
-  verdict.
+  verdict. On spots a phase's own double-diffraction spots do not count against it.
 
 Since 0.21.0: 0.22.0 adds the Materials Project search with the user's own key, extended XYZ and POSCAR atom models, the
 CIF writer and the thickness from a two-beam CBED disc. What each version changed, with the migration notes: `CHANGELOG.md`.

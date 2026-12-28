@@ -198,6 +198,8 @@ public struct ZoneAxisSolver: Sendable {
     public let settings: Settings
     /// λ, Å.
     public let wavelength: Double
+    /// The structure's reflections, as `SpotPatternSimulator` lists them.
+    package let simulator: SpotPatternSimulator
 
     let hkl: [MillerIndex]
     let g: [SIMD3<Double>]
@@ -221,6 +223,7 @@ public struct ZoneAxisSolver: Sendable {
         self.volts = volts
         self.settings = settings
         self.wavelength = lambda
+        self.simulator = simulator
         let r = simulator.reflections.map(\.structureFactor)
         let hkls = r.map(\.hkl)
         hkl = hkls

@@ -8,7 +8,8 @@
 //  Done when (docs/parity.md P65): kinematic intensities only roughly describe a real foil, so no fixed error is asked for:
 //  the kit's beam direction is no further from the truth than py4DSTEM's, in the median of each condition and of the tilted
 //  patterns, and no more often over 5° off; the kit names the true phase at least as often as py4DSTEM, which takes the
-//  scale as calibrated. With the scale free by 3 % (the default) the kit ties or misnames a few more, which is held as a count.
+//  scale as calibrated, also with the scale free by 3 % (the default); the true phase is always in the first tie, and no wrong
+//  phase stands alone.
 //
 
 import DiffractoKitTestSupport
@@ -147,11 +148,7 @@ struct IndexDynamicalTests {
         }
         print("Find Phases dynamical, scale window \(scaleWindow): \(counts)")
         #expect(counts.cases == 120)
-        if scaleWindow == 0 {
-            #expect(counts.first >= counts.py4DSTEM && counts.aloneAndWrong == 0)
-        } else {
-            // written with 108 first, 115 in the first tie and 5 named alone and wrong
-            #expect(counts.firstTie >= 113 && counts.aloneAndWrong <= 7)
-        }
+        // Up to 0.30.0 the free scale gave 108 first, 115 in the first tie and 5 named alone and wrong (#308).
+        #expect(counts.first >= counts.py4DSTEM && counts.firstTie == counts.cases && counts.aloneAndWrong == 0)
     }
 }
