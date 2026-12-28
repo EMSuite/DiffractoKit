@@ -76,8 +76,9 @@ public struct IndexedOrientation: Sendable, Equatable {
     public internal(set) var stretch: PatternStretch? = nil
 
     /// What ranks the orientations of one pattern (0 to 1): the intensity agreement times the share of the measured spots explained. The
-    /// intensities of a few spots can agree by chance, and a spot the orientation does not reach speaks against it.
-    public var evidence: Double { agreement * positions.recall }
+    /// intensities of a few spots can agree by chance, and a spot the orientation does not reach speaks against it. 0 where the intensities say
+    /// nothing (an agreement of −1: every one zero, or no predicted spot counts), so such orientations stay tied.
+    public var evidence: Double { max(agreement, 0) * positions.recall }
 }
 
 /// The answer for one pattern.
@@ -94,10 +95,10 @@ public struct PatternOrientationResult: Sendable, Equatable {
     public var stretch: PatternStretch? { best.stretch }
 
     /// The answer is flagged: an alternative exists (the pattern cannot tell orientations apart), or the tilt is spread wider
-    /// than the limit (the intensities fix it poorly). On the kinematic planted sets no answer more than 2° off is unflagged
-    /// (P45, P59), and none with a stretch taken out (P62). A foil's dynamical intensities are harder: of the unflagged
+    /// than the limit (the intensities fix it poorly). On the kinematic planted sets of one crystal no answer more than 2° off is
+    /// unflagged (P45, P59), and none with a stretch taken out (P62). A foil's dynamical intensities are harder: of the unflagged
     /// answers on simulated 300 Å foils (P65) about one in four is more than 2° off with a parallel beam, one in forty with
-    /// 1° of precession.
+    /// 1° of precession. The spots of a second grain can make an unflagged answer wrong as well (P59, P65).
     public func isFlagged(tiltSpreadLimit: Double = PatternOrientation.Settings.defaultTiltSpreadLimit) -> Bool {
         !alternatives.isEmpty || !(best.tiltSpread <= tiltSpreadLimit)
     }

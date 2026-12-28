@@ -133,7 +133,7 @@ import DiffractoOrientation
     /// A grain whose spots a few of a second grain join. The grain is found, as measured without a stretch and under one of 5 % with it. Compared
     /// as amplitudes (I^0.5 with every missing spot counted, the tilt up to 0.30.0) the intensities alone prefer an orientation that explains
     /// fewer spots; the share of the spots explained decides against it (#312).
-    /// Red before: with amplitudes the plain answer was the other orientation, and a stretch of ratio 1.0003 was reported on the first.
+    /// Red before, ranked on the intensities alone: with amplitudes the plain answer is the other orientation.
     @Test(arguments: [(16, 6), (24, 10), (40, 10)], [false, true])
     func aSecondGrainHidesNothing(_ grains: (Int, Int), _ amplitudes: Bool) throws {
         let (count, added) = grains
@@ -180,6 +180,17 @@ import DiffractoOrientation
             let other = try #require(r.alternatives.first { abs($0.positions.zoneAxis.w) == 1 && $0.positions.zoneAxis.u == 0 && $0.positions.zoneAxis.v == 0 })
             #expect(try #require(other.stretch).ratio > ratio + 0.01, "[001] needs a stretch of its own")
         }
+    }
+
+    /// Intensities that say nothing (all zero) rank no orientation above another and fix no tilt: the answer is flagged, and the true zone is
+    /// among those named.
+    /// Red with the agreement of −1 multiplied by the share of the spots: the orientation that explains least came first and the true zone was not named.
+    @Test func zeroIntensitiesRankNothing() throws {
+        let truth = try CrystalOrientation(zoneAxis: SIMD3(0, 0, 1), inPlaneAngle: 0.3, cell: Self.aluminium.cell)
+        let (spots, _) = try Self.planted(truth)
+        let r = try #require(Self.indexer.index(spots: spots, intensities: spots.map { _ in 0 }))
+        #expect(r.isFlagged())
+        #expect(Self.error(r, truth).any <= 5 * Self.degree)
     }
 
     @Test func refusals() throws {

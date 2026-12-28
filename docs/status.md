@@ -78,8 +78,9 @@ Live:
   the look-alike tilts that agree as well returned beside the best.
 - The full orientation of one spot pattern (`PatternOrientation.index`): template matches and zone-axis solutions each
   refined on positions and intensities, ranked by the intensity agreement times the share of the spots explained (so the
-  spots of a second grain hide little), the best with the look-alikes that agree as well, and a flag when the pattern cannot decide (an alternative, or a tilt the intensities fix poorly). Checked beside py4DSTEM's own match on
-  simulated foils with dynamical intensities: closer to the truth in the median, but with a parallel beam about one unflagged
+  spots of a second grain hide less), the best with the look-alikes that agree as well, and a flag when the pattern
+  cannot decide (an alternative, or a tilt the intensities fix poorly). Checked beside py4DSTEM's own match on simulated
+  foils with dynamical intensities: closer to the truth in the median, but with a parallel beam about one unflagged
   answer in four is still more than 2° off.
   A pattern the detector stretches by a few percent (the projector's elliptical distortion) matches at no scale;
   `index(spots:intensities:stretchLimit:)` measures the stretch on the spots, takes it out where that explains more, and

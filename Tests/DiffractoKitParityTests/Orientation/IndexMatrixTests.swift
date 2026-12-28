@@ -107,7 +107,7 @@ struct IndexMatrixTests {
 
     /// Two grains in one pattern (#312): the strongest 16, 24 or 40 spots of one with the strongest 6, 10 or 10 of another. The grain with more spots is
     /// the best answer or an alternative in 19 of 20 patterns, and an answer that is neither is flagged.
-    /// Red before, ranked on the intensities alone: Au, MgO and Fe (about 5 of 6).
+    /// Red before, ranked on the intensities alone: Au, MgO and Fe (108 of 135 named), Zr (55 of 58) and an unflagged answer on TiO2.
     @Test(arguments: IndexMatrix.phases)
     func aSecondGrainDoesNotHideTheFirst(_ name: String) throws {
         let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })

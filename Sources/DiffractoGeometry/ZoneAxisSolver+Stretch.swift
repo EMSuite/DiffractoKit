@@ -15,7 +15,7 @@
 //       them as `solve` scores (`fit`: F_β of recall and precision, at the solver's own tolerance).
 //  A linear map carries any plane lattice onto any other, so positions alone cannot tell two zones apart whose lattices differ by less
 //  than the limit, however many spots there are ([100] and [001] of a tetragonal cell near cubic): every such zone comes back with
-//  the stretch it needs, and `PatternOrientation.index(spots:intensities:stretchLimit:)` ranks them on the intensities, once the spots as
+//  the stretch it needs, and `PatternOrientation.index(spots:intensities:stretchLimit:)` ranks them with the intensities, once the spots as
 //  measured explain too little. No Python function does this (py4DSTEM and pyxem calibrate the ellipse on a ring); the pins are
 //  py4DSTEM-planted patterns under a known stretch (docs/parity.md P62).
 //

@@ -126,6 +126,28 @@ struct IndexDynamicalTests {
         #expect(k.over5 <= y.over5, "\(k.over5) over 5° off against py4DSTEM's \(y.over5)")
     }
 
+    /// Magnesium with the ten strongest spots of a second grain, stretched by 5 %. With the stretch taken out the last pass alone prefers an
+    /// orientation that explains 18 of the 30 spots; the zone that needed the stretch explains 20 and stays the answer, not the 6 spots of the
+    /// answer without a stretch. One of 903 stretched patterns of two grains (P59's and these) needs that rule.
+    @Test func theZoneThatNeedsTheStretchStays() throws {
+        let file = Dynamical.file, mg = try #require(file.phases.firstIndex { $0.name == "Mg" })
+        let cases = file.cases.filter { $0.phase == mg }, first = cases[14], second = cases[21]
+        func strongest(_ p: DynamicalCase, _ count: Int) -> (spots: [SIMD2<Double>], intensities: [Double]) {
+            let spots = p.positions, intensities = p.intensities, top = intensities.max() ?? 1
+            let order = intensities.indices.sorted { intensities[$0] > intensities[$1] }.prefix(count)
+            return (order.map { spots[$0] }, order.map { intensities[$0] / top })
+        }
+        let one = strongest(first, 40), two = strongest(second, 10)
+        let stretch = PatternStretch(ratio: 1.05, axisRad: (0.37 * 14).truncatingRemainder(dividingBy: .pi)).applying
+        let indexer = try PatternOrientation(structure: Dynamical.structures[mg], volts: file.volts)
+        let r = try #require(indexer.index(spots: (one.spots + two.spots).map { stretch * $0 }, intensities: one.intensities + two.intensities, stretchLimit: 0.08))
+        let truth = Dynamical.beam(first.matrix), rotations = DoubleTiltHolder.properRotations(of: Dynamical.structures[mg])
+        let error = Dynamical.apart(simd_normalize(r.best.orientation.matrix.columns.2), truth, rotations)
+        #expect(abs(try #require(r.stretch).ratio - 1.05) <= 0.01)
+        #expect(r.best.positions.matched == 20)
+        #expect(error <= 2, "\(error)° off")
+    }
+
     /// The crystal of each pattern among the ten: the kit's first, or its first tie, against py4DSTEM's `CrystalPhase`.
     @Test(arguments: [0, 0.03])
     func theTruePhaseIsNamedAsOftenAsByPy4DSTEM(_ scaleWindow: Double) throws {
