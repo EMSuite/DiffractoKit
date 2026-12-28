@@ -4,7 +4,8 @@
 
 SciPy 1.18.1, `scipy.stats.vonmises_fisher(mean, kappa).pdf`, is the reference for the kernel: the density at x is the mean of 4 pi pdf(x) over
 both ends of every direction and over orix 0.15.0's Laue group (in orix's own axes, as `PointGroup` has them), weighted. Nothing is gathered in cells here.
-`random` are disorientation angles of 200 000 pairs of random orientations per Laue group: orix's group, brute force over it.
+`random` are disorientation angles of 200 000 random turns per Laue group, each taken as the turn between two crystals (two random orientations
+differ by such a turn): orix's group, brute force over it.
 Writes Tests/DiffractoOrientationTests/Fixtures/spherical-density-pins.json.
 """
 import importlib.metadata as md

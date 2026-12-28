@@ -94,8 +94,9 @@ extension StructurePhaseMapping {
             /// an unknown code, a negative count, a phase that is not there, an indexed position without an orientation, an
             /// orientation or relation that is no rotation, a verdict and a reason that do not go together, or a result at a
             /// position that was not run. Checked at such a position are the two verdicts, the reason, the matrix orientation, the
-            /// disks left and the count of those removed. Any other damaged number (a score, a runner-up, the count of tries) is not
-            /// noticed, there or elsewhere: a file that can be damaged needs a checksum of its own.
+            /// disks left and the count of those removed, and as everywhere that no count is negative and no phase is one that is
+            /// not there. Any other damaged number (a score, a runner-up that is another phase of the run, another count of tries)
+            /// is not noticed, there or elsewhere: a file that can be damaged needs a checksum of its own.
             case malformed(String)
             /// A structure is refused, as `mapFromStructures` would refuse it.
             case structure(ACOMError)

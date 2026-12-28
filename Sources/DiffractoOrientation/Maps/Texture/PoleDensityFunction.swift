@@ -133,6 +133,9 @@ public nonisolated struct PoleDensityMap: Sendable {
     }
 }
 
+/// Pole and inverse pole figures as orix draws them: counts on a grid of azimuth and tilt, smoothed over its bins. Near the centre of a figure
+/// such a bin is narrow on the sphere, so a peak there reads too low, and at the curved border of a cubic sector a sample without texture does not
+/// read 1. `SphericalDensity` (`PoleFigures.sphericalPoleFigure`, `sphericalInversePoleFigure`) smooths over angles on the sphere instead.
 public nonisolated enum PoleDensityFunction {
     /// The histogram `pole_density_function` smooths, at its working resolution (half the requested one with a symmetry),
     /// of the vectors (moved into the symmetry's sector first when one is given). Counts as Double (weights may be

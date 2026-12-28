@@ -64,17 +64,19 @@ public nonisolated struct SphericalDensity: Sendable {
     ///   - directions: Poles in the sample, or a sample direction in the crystals. Any length; either end of an axis. One that is zero or not
     ///     finite has no direction and is left out.
     ///   - weights: One per direction, from 0 up; nil counts each once.
-    ///   - symmetry: For an inverse pole figure, the crystal's point group; its Laue group is applied. nil for a pole figure, whose poles are the whole family.
+    ///   - group: For an inverse pole figure, the crystal's point group; its Laue group is applied. nil for a pole figure, whose poles are the whole family.
     ///   - sigma: The kernel's width in degrees, within `sigmaRange`.
-    public init(_ directions: [SIMD3<Double>], weights: [Double]? = nil, symmetry: PointGroup? = nil, sigma: Double = 5) throws {
+    public init(_ directions: [SIMD3<Double>], weights: [Double]? = nil, group: PointGroup? = nil, sigma: Double = 5) throws {
         if let weights {
             guard weights.count == directions.count else { throw Refusal.weights(weights.count, directions: directions.count) }
             if let bad = weights.first(where: { !($0 >= 0 && $0.isFinite) }) { throw Refusal.weight(bad) }
         }
         var gathered = try Gathering(sigma: sigma)
-        let laue = symmetry?.laue
+        let laue = group?.laue, units = directions.map(Self.unit)
+        // Only the weights' ratios count: over the largest, no sum or square of them leaves the range of a Double.
+        let top = weights?.max() ?? 0, shares = top > 0 ? weights?.map { $0 / top } : weights
         // Copies of one direction gather in one cell when they are first taken to the sector.
-        for (n, v) in (laue?.projectToFundamentalSector(directions) ?? directions).enumerated() { gathered.add(v, weight: weights?[n] ?? 1) }
+        for (n, v) in (laue?.projectToFundamentalSector(units) ?? units).enumerated() { gathered.add(v, weight: shares?[n] ?? 1) }
         self.init(gathered, laue: laue, sigma: sigma)
     }
 
@@ -84,7 +86,8 @@ public nonisolated struct SphericalDensity: Sendable {
         let radians = sigma * .pi / 180
         kappa = 1 / (radians * radians)
         ringHeight = gathered.ringHeight
-        let turns = laue?.properSubgroup.elements ?? [.identity]
+        // Not `properSubgroup`, which knows only the groups of orix's table, in its axes.
+        let turns = laue?.elements.filter { !$0.improper } ?? [.identity]
         var rings = [[SIMD4<Double>]](repeating: [], count: gathered.rings), weight = 0.0
         for sum in gathered.sums where sum.w > 0 {
             weight += sum.w
@@ -110,14 +113,20 @@ public nonisolated struct SphericalDensity: Sendable {
 
     /// The density at a direction of any length, the same at both its ends; 0 without any directions, and NaN where the direction is zero or not finite.
     public func value(at direction: SIMD3<Double>) -> Double {
-        let length = Vector3.dot(direction, direction).squareRoot()
-        guard length > 0, length.isFinite else { return .nan }
-        let x = direction / length
-        return scale * (kernels(at: x) + kernels(at: -x))
+        let x = Self.unit(direction)
+        return x == .zero ? .nan : scale * (kernels(at: x) + kernels(at: -x))
+    }
+
+    /// The direction at length 1, whatever its length; zero when it is zero or not finite.
+    private static func unit(_ v: SIMD3<Double>) -> SIMD3<Double> {
+        let longest = max(abs(v.x), abs(v.y), abs(v.z)), sum = v.x + v.y + v.z
+        guard longest > 0, longest.isFinite, !sum.isNaN else { return .zero }
+        return Vector3.unit(v / longest)
     }
 
     /// `value(at:)` of many directions, on all cores: the nodes of a figure's raster. Each costs the few thousand cells in its reach, at any σ. Nodes a
-    /// quarter of σ apart hold all there is to see, 5000 for a pole figure at σ 5°; a plain loop has them in under a tenth of a second.
+    /// quarter of σ apart draw a smooth figure: about 13 000 for a pole figure at σ 5°, which took 0.03 to 0.12 s on three cores under Linux. A plain loop:
+    /// a node reads short runs of cells, too few for vDSP or the GPU to gain anything.
     public func values(at directions: [SIMD3<Double>]) -> [Double] {
         let bands = max(1, min(directions.count, ProcessInfo.processInfo.activeProcessorCount * 8))
         let per = (directions.count + bands - 1) / bands
@@ -246,6 +255,6 @@ extension PoleFigures {
     /// group read the same, so its sector shows all of it.
     public static func sphericalInversePoleFigure(_ orientations: Orientations, sampleDirection: SIMD3<Double> = Vector3.z, group: PointGroup,
                                                   sigma: Double = 5) throws -> SphericalDensity {
-        try SphericalDensity(crystalDirections(orientations, sampleDirection: sampleDirection), symmetry: group, sigma: sigma)
+        try SphericalDensity(crystalDirections(orientations, sampleDirection: sampleDirection), group: group, sigma: sigma)
     }
 }

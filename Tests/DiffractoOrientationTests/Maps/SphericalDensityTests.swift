@@ -37,7 +37,7 @@ struct SphericalDensityTests {
             let at = Self.vectors(pin.at), directions = Self.vectors(pin.directions)
             var sum = [Double](repeating: 0, count: at.count)
             for (v, w) in zip(directions, pin.weights) {
-                let one = try SphericalDensity([v], symmetry: group, sigma: pin.sigma).values(at: at)
+                let one = try SphericalDensity([v], group: group, sigma: pin.sigma).values(at: at)
                 for k in sum.indices { sum[k] += w * one[k] }
             }
             let total = pin.weights.reduce(0, +), kappa = pow(180 / (.pi * pin.sigma), 2)
@@ -52,7 +52,7 @@ struct SphericalDensityTests {
     @Test func gatheredDirectionsStayWithinThreeThousandthsOfTheTop() throws {
         for pin in try Self.pins().cases {
             let group = try #require(PointGroup.named(pin.symbol))
-            let density = try SphericalDensity(Self.vectors(pin.directions), weights: pin.weights, symmetry: group, sigma: pin.sigma)
+            let density = try SphericalDensity(Self.vectors(pin.directions), weights: pin.weights, group: group, sigma: pin.sigma)
             let top = try #require(pin.density.max())
             for (ours, theirs) in zip(density.values(at: Self.vectors(pin.at)), pin.density) {
                 #expect(abs(ours - theirs) <= 3e-3 * top, "\(pin.symbol), σ \(pin.sigma): \(ours) for \(theirs), top \(top)")
@@ -84,7 +84,7 @@ struct SphericalDensityTests {
     }
 
     @Test func bothEndsAndEveryCopyReadTheSame() throws {
-        let density = try SphericalDensity([Self.tilted(20, 10), Self.tilted(40, 30)], symmetry: PointGroup.o, sigma: 6)
+        let density = try SphericalDensity([Self.tilted(20, 10), Self.tilted(40, 30)], group: PointGroup.o, sigma: 6)
         let at = Self.tilted(23, 14), value = density.value(at: at)
         #expect(value > 1)
         for element in PointGroup.oh.elements { #expect(abs(density.value(at: element * at) - value) < 1e-9 * value) }
@@ -95,10 +95,10 @@ struct SphericalDensityTests {
     @Test(arguments: [("-43m", "m-3m"), ("6mm", "6/mmm"), ("3m", "-3m"), ("mm2", "mmm")]) func aGroupWithoutACentreCountsAsItsLaueGroup(name: String, laue: String) throws {
         let directions = [Self.tilted(20, 10), Self.tilted(55, 100)], at = Self.tilted(23, 14)
         let group = try #require(PointGroup.named(name)), full = try #require(PointGroup.named(laue))
-        let value = try SphericalDensity(directions, symmetry: group, sigma: 6).value(at: at)
-        #expect(try value > 0.1 && abs(value - SphericalDensity(directions, symmetry: full, sigma: 6).value(at: at)) < 1e-9 * value)
+        let value = try SphericalDensity(directions, group: group, sigma: 6).value(at: at)
+        #expect(try value > 0.1 && abs(value - SphericalDensity(directions, group: full, sigma: 6).value(at: at)) < 1e-9 * value)
         // A direction and its copy by any element of the Laue group are one.
-        let density = try SphericalDensity(directions, symmetry: group, sigma: 6)
+        let density = try SphericalDensity(directions, group: group, sigma: 6)
         for element in full.elements { #expect(abs(density.value(at: element * at) - value) < 1e-9 * value) }
     }
 
@@ -110,19 +110,41 @@ struct SphericalDensityTests {
         let same = try SphericalDensity(turns.flatMap { turn in poles.map { turn.inverse * $0 } }, sigma: 10)
         #expect(figure.values(at: at) == same.values(at: at))
         let inverse = try PoleFigures.sphericalInversePoleFigure(orientations, group: PointGroup.o, sigma: 10)
-        let sameInverse = try SphericalDensity(turns.map { $0 * Vector3.z }, symmetry: PointGroup.o, sigma: 10)
+        let sameInverse = try SphericalDensity(turns.map { $0 * Vector3.z }, group: PointGroup.o, sigma: 10)
         for (a, b) in zip(inverse.values(at: at), sameInverse.values(at: at)) { #expect(abs(a / b - 1) < 1e-9) }
     }
 
     @Test func whatHasNoDirectionIsLeftOutOrNotANumber() throws {
         let pole = Self.tilted(12, 3)
-        let clean = try SphericalDensity([pole], symmetry: PointGroup.o)
-        let mixed = try SphericalDensity([SIMD3(.nan, 0, 1), pole, .zero, SIMD3(0, .infinity, 0)], symmetry: PointGroup.o)
+        let clean = try SphericalDensity([pole], group: PointGroup.o)
+        let mixed = try SphericalDensity([SIMD3(.nan, 0, 1), pole, .zero, SIMD3(0, .infinity, 0)], group: PointGroup.o)
         #expect(mixed.value(at: pole) == clean.value(at: pole))
         #expect(clean.value(at: .zero).isNaN && clean.value(at: SIMD3(0, .nan, 1)).isNaN)
         #expect(try SphericalDensity([]).value(at: pole) == 0)
         #expect(try SphericalDensity([pole], weights: [0]).value(at: pole) == 0)
         #expect(clean.values(at: []).isEmpty)
+    }
+
+    /// Weights count by their ratios and directions by where they point, up to the ends of a Double's range.
+    @Test func hugeAndTinyWeightsAndLengthsReadTheSame() throws {
+        let poles = [Self.tilted(12, 3), Self.tilted(15, 10)], at = Self.tilted(13, 5)
+        let expected = try SphericalDensity(poles, weights: [1, 1]).value(at: at)
+        #expect(expected > 50)
+        for size in [1e308, 1e155, 1e-161, 1e-300] {
+            #expect(try abs(SphericalDensity(poles, weights: [size, size]).value(at: at) / expected - 1) < 1e-9, "weight \(size)")
+            let density = try SphericalDensity(poles.map { $0 * size }, weights: [1, 1], group: nil)
+            #expect(abs(density.value(at: at * size) / expected - 1) < 1e-9, "length \(size)")
+        }
+    }
+
+    /// A group given by its elements, turned away from orix's axes: m-3m by 45° about z.
+    @Test func aGroupInOtherAxesCountsWhole() throws {
+        let turn = Rotation(SIMD4(cos(Double.pi / 8), 0, 0, sin(Double.pi / 8)))
+        let turned = PointGroup(name: nil, elements: PointGroup.oh.elements.map { turn * $0 * turn.inverse })
+        let pole = Self.tilted(20, 10), at = Self.tilted(23, 14)
+        let expected = try SphericalDensity([pole], group: PointGroup.oh, sigma: 6), density = try SphericalDensity([turn * pole], group: turned, sigma: 6)
+        for element in turned.elements { #expect(abs(density.value(at: element * (turn * at)) / expected.value(at: at) - 1) < 5e-3) }
+        #expect(abs(RandomDisorientation(turned).largest - RandomDisorientation(PointGroup.oh).largest) < 1e-9)
     }
 
     @Test func aWidthOrWeightItCannotUseIsRefused() throws {
@@ -188,5 +210,8 @@ struct RandomDisorientationTests {
             #expect(abs(random.share(below: random.largest - 1e-6) - 1) < 1e-4, "\(name): \(random.share(below: random.largest - 1e-6))")
             #expect(random.share(below: .nan).isNaN && random.density(at: .nan).isNaN)
         }
+        // Without symmetry every turn stands for itself: (1 - cos ω) / 180 per degree, 1/90 at the end of the axis.
+        let none = RandomDisorientation(try #require(PointGroup.named("-1")))
+        #expect(none.largest == 180 && abs(none.density(at: 180) - 1.0 / 90) < 1e-12 && none.density(at: 180.001) == 0)
     }
 }

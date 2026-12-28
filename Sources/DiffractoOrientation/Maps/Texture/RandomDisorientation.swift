@@ -8,7 +8,7 @@
 //  disorientation stands for as many turns as the group has rotations, n: the share below ω is n times the mean of F(min(ω, ω(a))) over all axes.
 //  For a cubic crystal this is Mackenzie's distribution (Mackenzie 1958, Biometrika 45, 229): mean 40.7°, largest 62.8°.
 //
-//  Checked against 200 000 random pairs per Laue group (tools/pins/orix/spherical-density-pins.py) and the published cubic values (docs/parity.md).
+//  Checked against 200 000 random turns per Laue group, each the turn between two crystals (tools/pins/orix/spherical-density-pins.py) and the published cubic values (docs/parity.md).
 //
 
 import Foundation
@@ -26,7 +26,8 @@ public nonisolated struct RandomDisorientation: Sendable {
 
     /// - Parameter group: The crystal's point group; its Laue group is applied.
     public init(_ group: PointGroup) {
-        let turns = group.laue.properSubgroup.elements
+        // Not `properSubgroup`, which knows only the groups of orix's table, in its axes.
+        let turns = group.laue.elements.filter { !$0.improper }
         order = Double(turns.count)
         // One plane per rotation: its axis and tan(ω_g / 4).
         let planes = turns.filter { abs($0.q[0]) < 1 - 1e-9 }.map { turn -> (axis: SIMD3<Double>, distance: Double) in
@@ -57,7 +58,7 @@ public nonisolated struct RandomDisorientation: Sendable {
     /// The density at `angle` degrees, per degree; its integral is 1. NaN for NaN.
     public func density(at angle: Double) -> Double {
         guard !angle.isNaN else { return .nan }
-        guard angle > 0, angle < largest else { return 0 }
+        guard angle > 0, angle <= largest else { return 0 }   // without symmetry the curve ends at 180° above zero
         let radians = angle * .pi / 180
         return order * (1 - cos(radians)) / 180 * Double(ends.count - countEnded(before: radians)) / Double(ends.count)
     }
