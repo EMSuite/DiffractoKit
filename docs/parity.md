@@ -503,32 +503,33 @@ against Python is in `docs/benchmarks.md`.
   truth map. Most of the 178 refused match one disk of two or more, and 83 % of them touch a kept position, so most are
   probably the needles' edges. The 7 521 of all positions in section 2.4 were counted before the rule.
   The rule's form was chosen on scan A; scan B was first measured after the rule was written, and no setting comes from it.
-- **A matrix ring at the edge of the reach (#321).** Up to DiffractoKit 0.30 the reflections and the templates ended at the reach
-  and the vectors were used up to the reach. A ring just outside is partly measured just inside. Where no reflection claimed it,
-  a second phase matched the same leftover disks at every position; where it was one of the inner rings, the matrix's template
-  match turned the grain as well. The reflections and the matrix's templates now go a tolerance (0.02 1/Å) past the longest
-  vector used, and no vector past the reach is used. Thronsen et al. keep the same distance: vectors to 0.68 1/Å, templates to
-  0.70 (doi:10.1016/j.ultramic.2023.113861). A spot past the longest vector is claimed but not expected: the shares of
-  "measured of predicted" (neighbouring grains, the grain rule, the displaced matrix of #94) leave it out. Scan A, 29 241
-  positions, disks at 0.5 %, slab 0.06 1/Å, cut and reach the same:
+- **A matrix ring at the edge of the reach (#321).** Up to DiffractoKit 0.30 the reflections and the templates ended at the
+  reach and the vectors were used up to the reach. A ring just outside is partly measured just inside. Where no reflection
+  claimed it, a second phase matched the same leftover disks at every position; where it was one of the inner rings, the
+  matrix's template match turned the grain as well. The reflections and the matrix's templates now go a tolerance (0.02 1/Å)
+  past the longest vector used, and no vector past the reach is used. Thronsen et al. keep the same distance: vectors to 0.68
+  1/Å, templates to 0.70 (doi:10.1016/j.ultramic.2023.113861). A spot past the longest vector, or less than a tolerance short
+  of it, is claimed but not expected: the shares of "measured of predicted" (neighbouring grains, the grain rule, the
+  displaced matrix of #94) leave it out. The free search's chance guard counts the spots past the reach too and so asks for no
+  less than before. Scan A, 29 241 positions, disks at 0.5 %, slab 0.06 1/Å, cut and reach the same:
 
   | Reach, 1/Å | T1 | theta' | Aluminium | Ring of aluminium |
   |---|---|---|---|---|
-  | 0.697 | 18 523 → 3 972 | 7 → 16 | 10 711 → 25 251 | {220}, 0.698 |
+  | 0.697 | 18 523 → 3 964 | 7 → 16 | 10 711 → 25 259 | {220}, 0.698 |
   | 0.97 | 4 126 → 4 098 | 295 → 328 | 24 811 → 24 808 | |
-  | 0.985 | 2 580 → 4 045 | 14 992 → 322 | 11 630 → 24 866 | {400}, 0.988 |
+  | 0.985 | 2 580 → 4 045 | 14 992 → 321 | 11 630 → 24 867 | {400}, 0.988 |
   | 1.00 | 4 054 → 4 052 | 330 → 332 | 24 846 → 24 847 | |
   | 1.09 | 1 315 → 3 941 | 209 → 326 | 27 693 → 24 957 | {420}, 1.104 |
   | 1.10 | 28 786 → 3 931 | 144 → 323 | 247 → 24 976 | {420}, 1.104 |
   | 1.20 | 3 848 → 3 845 | 309 → 338 | 25 080 → 25 057 | |
 
   The result changes a little at most reaches, because some ring of some phase usually lies within the tolerance.
-  The agreement with the published map is 87.1 to 88.3 % at all seven; it was 22.7 % at 1.10. With a reach of 0.70 and a cut of
+  The agreement with the published map is 87.1 to 88.2 % at all seven; it was 22.7 % at 1.10. With a reach of 0.70 and a cut of
   0.68 1/Å only the shares change: T1 4 046 → 4 096, agreement 87.1 → 87.2 %; at 0.115 % 90.1 → 91.2 %; scan B at 0.155 %
   stays at 91.6 %.
   LIMITS: a disk measured further off than the tolerance is left over as before, at the edge as anywhere. A template with a ring
   that is hardly ever measured scores a little less: at a reach of 1.10 1/Å with disks at 0.115 % the agreement with the
-  published map is 94.2 %, against 95.2 % with the templates ended at the reach. At 0.697 1/Å it is 93.1 % against 67.1 %.
+  published map is 94.2 %, against 95.2 % with the templates ended at the reach. At 0.697 1/Å it is 93.0 % against 67.1 %.
   The candidates' templates end at the reach; they only propose orientations, which the reflections judge.
 - **`reflections(kMax:)`** is 2.3 to 6.6 times slower than `get_points_in_sphere`; not like for like (the kit also gives d,
   the absence flag, the rings and their orbits).

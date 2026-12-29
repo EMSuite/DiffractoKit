@@ -209,12 +209,13 @@ extension PhaseVectorMatcher {
         // predicted spots (and at least two) have a vector within three pair radii. The residual there is the matrix pattern
         // itself, a little off (a shifted origin, a wrong calibration), and a phase indexed on it is the matrix's spots read as
         // a precipitate. Such a position teaches no relationship and is never indexed (DiffractoKit#94). Needs the matrix's
-        // reflections; without them nothing is judged. A spot past the longest vector used can't be found and is not counted.
-        let longest = settings.maximumVectorInvAngstrom > 0 ? settings.maximumVectorInvAngstrom : .infinity
+        // reflections; without them nothing is judged. A spot past the longest vector used, or less than the pair radius short of
+        // it, may be measured past it and is not counted (as in `predictedSpotsFound`).
+        let counted = settings.maximumVectorInvAngstrom > 0 ? settings.maximumVectorInvAngstrom - settings.pairRadiusInvAngstrom : .infinity
         let hasUnusableMatrix = onWorkers(total, maximumWorkers: maximumWorkers) { i -> Bool in
             guard let reflections = matrixReflections, let m = matrixOrientations[i], residual.removedCounts[i] == 0 else { return false }
             let spots = matrixSpots(reflections: reflections, orientation: m, excitationSlabInvAngstrom: matrixRemovalSlabInvAngstrom)
-                .filter { simd_length($0) <= longest }
+                .filter { simd_length($0) <= counted }
             guard spots.count >= 2 else { return false }
             let vectors = residual.scan[i].compactMap {
                 experimentalVector(peak: $0, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,

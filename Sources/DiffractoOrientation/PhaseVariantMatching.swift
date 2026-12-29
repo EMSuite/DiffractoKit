@@ -213,7 +213,9 @@ extension PhaseVectorMatcher {
     ///   - peaks: every disk of the pattern, the matrix's included, in detector pixels.
     ///   - matrixOrientation: the matrix orientation of the pattern (columns lab x, y, z in crystal coordinates); its in-plane
     ///     angle is fitted to the pattern first, by at most ``matrixInPlaneCorrectionLimitRad``.
-    ///   - matrixReflections: the matrix crystal's reflections (``PhaseOrientationCandidate/reflections(of:kMax:)``).
+    ///   - matrixReflections: the matrix crystal's reflections (``PhaseOrientationCandidate/reflections(of:kMax:)``), as the phases'
+    ///     a tolerance past the longest vector (``StructurePhaseMappingSettings/reflectionReachInvAngstrom``), or a ring just past it
+    ///     is left over.
     ///   - phases: the phases with the relationships to try. A relationship known beforehand is a
     ///     ``LearnedOrientationRelationship`` made from its relation. A phase without one has no candidate.
     ///   - settings: the pair radius, the direct beam, the longest vector and the reach are used; nothing is decided, so the

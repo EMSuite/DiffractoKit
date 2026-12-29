@@ -148,14 +148,15 @@ import DiffractoOrientation
         }
     }
 
-    /// The same with aluminium's {420} ring (1.104 1/Å) just past the longest vector used, 1.10: one of its eight disks is measured
-    /// inside, and the weak {400} is not there. The grain's [001] has eight of the twelve spots that can be found, the position's own
-    /// [014] two of four, so the grain's is taken. Of all twenty spots [001] has nine, less than half, and the position would keep
-    /// its wrong zone.
-    /// Mutation: the shares taken of every predicted spot.
-    @Test func aRingJustPastTheLongestVectorDoesNotCountAgainstTheGrain() throws {
+    /// The same with aluminium's {420} ring (1.104 1/Å) just past the longest vector used or just inside it: one of its eight disks
+    /// is measured inside, and the weak {400} is not there. The grain's [001] has eight of the twelve spots that are sure to be
+    /// found, the position's own [014] two of four, so the grain's is taken. Of all twenty spots [001] has nine, less than half,
+    /// and the position would keep its wrong zone. Mutations: the shares taken of every predicted spot (both red), of every spot up
+    /// to the longest vector (1.106 red).
+    @Test(arguments: [1.10, 1.106])
+    func aRingAtTheLongestVectorDoesNotCountAgainstTheGrain(longest: Double) throws {
         let (_, matcher) = try Self.setup()
-        let reflections = try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: 1.12)
+        let reflections = try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: 1.13)
         func orientation(_ zone: SIMD3<Double>, _ degrees: Double) -> simd_double3x3 {
             ZoneAxisFrame.matrix(detectorBasis: ZoneAxisFrame.detectorBasis(zoneAxis: simd_normalize(zone)), inPlaneAngle: Float(degrees * .pi / 180))
         }
@@ -165,7 +166,7 @@ import DiffractoOrientation
         #expect(spots.count == 20 && disks.count == 9)
         func share(_ m: simd_double3x3) -> (found: Int, predicted: Int) {
             PhaseVectorMatcher.predictedSpotsFound(vectors: disks, orientation: m, reflections: reflections,
-                                                   excitationSlabInvAngstrom: slab, maximumVectorInvAngstrom: 1.10)
+                                                   excitationSlabInvAngstrom: slab, maximumVectorInvAngstrom: longest)
         }
         let wrong = try #require((0..<360).map { orientation(SIMD3(0, 1, 4), Double($0)) }.max { share($0).found < share($1).found })
         #expect(share(grain) == (8, 12) && share(wrong) == (2, 4), "\(share(grain)), \(share(wrong))")
@@ -179,7 +180,7 @@ import DiffractoOrientation
         orientations[centre] = wrong
         let out = try #require(PhaseVectorMatcher.regularizingMatrixOrientations(
             MatrixOrientationField(width: side, height: side, results: results, orientations: orientations), scan: scan, matcher: matcher,
-            originX: Base.origin, originY: Base.origin, invAngstromPerPixel: Base.q, maximumVectorInvAngstrom: 1.10, explainedBy: reflections,
+            originX: Base.origin, originY: Base.origin, invAngstromPerPixel: Base.q, maximumVectorInvAngstrom: longest, explainedBy: reflections,
             excitationSlabInvAngstrom: slab))
         #expect(out.changedPositions == [centre])
     }

@@ -211,7 +211,8 @@ extension PhaseVectorMatcher {
     ///     (`PhaseVectorSettings.matrixToleranceInvAngstrom`'s default, 0.02).
     ///   - excitationSlabInvAngstrom: see ``matrixSpots(reflections:orientation:excitationSlabInvAngstrom:)``.
     ///   - directBeamRadiusInvAngstrom: vectors inside it are the direct beam and stay (`PhaseVectorSettings`' default).
-    ///   - maximumVectorInvAngstrom: vectors at or beyond it are not the matcher's and stay; 0 (the default) uses all.
+    ///   - maximumVectorInvAngstrom: vectors at or beyond it are not the matcher's and stay; 0 (the default) uses all. The spots
+    ///     that no vector within it is sure to show are left out of the share below.
     ///   - neighbouringGrains: when given, the orientations of the OTHER matrix grains in the position's neighbourhood are
     ///     tried too. Where two grains overlap along the beam a pattern holds both grains' spots, and the position's own
     ///     orientation explains only one of them. A neighbouring grain's orientation removes its spots here only when at
@@ -351,8 +352,9 @@ extension PhaseVectorMatcher {
     /// the pattern's own reach (no farther from the centre than the farthest measured vector, plus the tolerance), after the
     /// in-plane fit of the removal, `found` have a measured vector within `toleranceInvAngstrom`.
     ///
-    /// `maximumVectorInvAngstrom` is the longest vector that `vectors` can hold (0: no limit). A spot past it is not counted: of a
-    /// ring there only the disks measured short of it are in `vectors`, and the share would fall for no fault of the orientation's.
+    /// `maximumVectorInvAngstrom` is the longest vector that `vectors` can hold (0: no limit). A spot past it, or less than the
+    /// tolerance short of it, is not counted: of a ring there only the disks measured short of the limit are in `vectors`, and the
+    /// share would fall for no fault of the orientation's.
     public static func predictedSpotsFound(vectors: [SIMD2<Double>], orientation: simd_double3x3, reflections: [ACOMReflection],
                                            toleranceInvAngstrom: Double = 0.02,
                                            excitationSlabInvAngstrom: Double = matrixRemovalSlabInvAngstrom,
@@ -360,7 +362,8 @@ extension PhaseVectorMatcher {
         -> (found: Int, predicted: Int) {
         let spots = matrixSpots(reflections: reflections, orientation: orientation, excitationSlabInvAngstrom: excitationSlabInvAngstrom)
         guard !spots.isEmpty, let reach = vectors.map({ simd_length($0) }).max() else { return (0, 0) }
-        let counted = maximumVectorInvAngstrom > 0 ? min(reach + toleranceInvAngstrom, maximumVectorInvAngstrom) : reach + toleranceInvAngstrom
+        var counted = reach + toleranceInvAngstrom
+        if maximumVectorInvAngstrom > 0 { counted = min(counted, maximumVectorInvAngstrom - toleranceInvAngstrom) }
         let fitted = fittingInPlane(spots: spots, vectors: vectors, toleranceInvAngstrom: toleranceInvAngstrom).spots
             .filter { simd_length($0) <= counted }
         let found = fitted.reduce(0) { count, s in count + (vectors.contains { simd_length($0 - s) <= toleranceInvAngstrom } ? 1 : 0) }

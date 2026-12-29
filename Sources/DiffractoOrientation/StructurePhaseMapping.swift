@@ -224,7 +224,7 @@ public struct StructurePhaseMapping: Sendable {
     /// no library entry, so the replay of ``PhaseVectorMatcher/claims(peaks:originX:originY:invAngstromPerPixel:settings:matrixEntry:result:library:)``
     /// has nothing to read; this replays the run from what it kept.
     ///
-    /// - A peak the run could not use (inside the direct beam, past the cut) is `.notMatched`, and so is every peak of a position
+    /// - A peak the run could not use (inside the direct beam, past the cut or the reach) is `.notMatched`, and so is every peak of a position
     ///   that was not run.
     /// - A peak the removal took is `.matrix`: the position's own matrix spots and, where two grains overlap along the beam, a
     ///   neighbouring grain's (`residual`), so the count is `removedCounts`.

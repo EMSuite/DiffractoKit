@@ -104,11 +104,12 @@ import DiffractoOrientation
         #expect(o.shiftedCalled == 0, "the matrix's own spots, shifted, were called a precipitate. \(o)")
     }
 
-    /// The same with aluminium's {420} ring (1.104 1/Å) between the longest vector used and the end of the reflections. No position
-    /// can hold those eight disks, so they are not among the spots of which half must be found: 8 of 12 are, of all 20 it were less.
-    /// Mutation: the share taken of every predicted spot.
-    @Test func aRingPastTheLongestVectorIsNotMissed() throws {
-        let o = try Self.run(shiftInvAngstrom: SIMD2(0.03, 0), reach: 1.10, reflectionReach: 1.12, shiftedOutTo: 0.9)
+    /// The same with aluminium's {420} ring (1.104 1/Å) at the longest vector used, just past it or just inside. No position is
+    /// sure to show those eight disks, so they are not among the spots of which half must be found: 8 of 12 are, of all 20 it were
+    /// less. Mutations: the share taken of every predicted spot (both red), of every spot up to the longest vector (1.106 red).
+    @Test(arguments: [1.10, 1.106])
+    func aRingAtTheLongestVectorIsNotMissed(reach: Double) throws {
+        let o = try Self.run(shiftInvAngstrom: SIMD2(0.03, 0), reach: reach, reflectionReach: reach + 0.02, shiftedOutTo: 0.9)
         #expect(o.learned >= 1 && o.richCalled == o.rich && o.matrixIsMatrix == o.matrix, "\(o)")
         #expect(o.shiftedCalled == 0, "the matrix's own spots, shifted, were called a precipitate. \(o)")
     }

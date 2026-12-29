@@ -92,8 +92,8 @@ import DiffractoOrientation
     /// Aluminium alone is aluminium wherever the reach ends: with one of its rings just inside, just outside, or in the corners of the
     /// detector past the reach. A ring that is measured but not predicted is left over at every position and matches a precipitate at
     /// every position (a published scan of 29,241 positions, reach 1.10: 28,786 called T1), and one of the inner rings turns the
-    /// matrix. Mutations: reflections only to the reach (0.986 and 1.102 red), the matrix's templates only to the reach (0.493 and
-    /// 0.697 red), vectors used past the reach (a cut of 0 red).
+    /// matrix. Mutations: reflections only to the reach (0.493, 0.697, 0.986 and 1.102 red), the matrix's templates only to
+    /// the reach (0.493 and 0.697 red), vectors used past the reach (a cut of 0 red).
     @Test(arguments: [0.493, 0.697, 0.90, 0.980, 0.986, 0.995, 1.05, 1.102, 1.12], [0.0, 1.0, 2.0])
     func aMatrixRingAtTheEdgeOfTheReachIsNoPrecipitate(reach: Double, cutOfReach: Double) throws {
         let scan = try Self.aluminiumAlone(outTo: 1.4 * reach)
@@ -110,12 +110,13 @@ import DiffractoOrientation
         #expect(result.match(at: 0, peaks: scan[0])?.vectorCount == used, "the match used other disks than the \(used) of the run")
     }
 
-    /// Two grains of aluminium on [001], 25° apart, that lie over each other in two columns of the scan, with {420} (1.104 Å⁻¹) just
-    /// past the reach: of its eight disks one is measured inside, and the weak {400} is not there. The neighbour's grain is found by
-    /// the share of its spots that are measured. Eight of the twelve within the reach are; of all twenty it is nine, too few, and the
-    /// second grain's disks would stay as if they were a precipitate's.
-    /// Mutation: the share taken of every predicted spot.
-    @Test func aGrainUnderAnotherIsFoundWithARingJustPastTheReach() throws {
+    /// Two grains of aluminium on [001], 25° apart, that lie over each other in two columns of the scan, with {420} (1.104 Å⁻¹)
+    /// just past the reach or just inside it: of its eight disks one is measured inside, and the weak {400} is not there. The
+    /// neighbour's grain is found by the share of its spots that are measured. Eight of the twelve that are sure to lie within the
+    /// reach are; of all twenty it is nine, too few, and the second grain's disks would stay as if they were a precipitate's.
+    /// Mutations: the share taken of every predicted spot (both red), of every spot up to the reach (1.106 red).
+    @Test(arguments: [1.10, 1.106])
+    func aGrainUnderAnotherIsFoundWithARingAtTheEdgeOfTheReach(reach: Double) throws {
         let reflections = try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: 1.3)
         func grain(_ degrees: Double) -> [SIMD2<Double>] {
             let m = ZoneAxisFrame.matrix(detectorBasis: ZoneAxisFrame.detectorBasis(zoneAxis: SIMD3(0, 0, 1)), inPlaneAngle: Float(degrees * .pi / 180))
@@ -131,7 +132,7 @@ import DiffractoOrientation
         let result = try #require(try PhaseVectorMatcher.mapFromStructures(
             scan: scan, scanWidth: width, scanHeight: height, matrix: StructurePhase(name: "Al", crystal: CrystalPresets.aluminum),
             candidates: [StructurePhase(name: "beta''", crystal: CrystalPresets.betaDoublePrime)],
-            settings: StructurePhaseMappingSettings(reachInvAngstrom: 1.10), originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.q))
+            settings: StructurePhaseMappingSettings(reachInvAngstrom: reach), originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.q))
         #expect(result.map.phaseCounts == [width * height, 0], "\(result.map.phaseCounts)")
         let left = scan.indices.map { i in result.claims(at: i, peaks: scan[i]).count { $0 != .matrix && $0 != .notMatched } }
         #expect(left.allSatisfy { $0 == 0 }, "disks left at \(left.count { $0 > 0 }) positions, at most \(left.max() ?? 0)")
