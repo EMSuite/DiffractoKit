@@ -293,7 +293,8 @@ extension PhaseVectorMatcher {
                     let all = vectors.compactMap { $0 }
                     let found = predictedSpotsFound(vectors: all, orientation: grain.orientation, reflections: reflections,
                                                     toleranceInvAngstrom: toleranceInvAngstrom,
-                                                    excitationSlabInvAngstrom: excitationSlabInvAngstrom)
+                                                    excitationSlabInvAngstrom: excitationSlabInvAngstrom,
+                                                    maximumVectorInvAngstrom: maximumVectorInvAngstrom)
                     guard found.found >= 2, Double(found.found) >= n.minimumShareFound * Double(found.predicted) else { continue }
                     let theirs = fittingInPlane(spots: matrixSpots(reflections: reflections, orientation: grain.orientation,
                                                                     excitationSlabInvAngstrom: excitationSlabInvAngstrom),
@@ -349,14 +350,19 @@ extension PhaseVectorMatcher {
     /// How many of the spots an orientation predicts are measured: of the crystal's spots at that orientation that lie within
     /// the pattern's own reach (no farther from the centre than the farthest measured vector, plus the tolerance), after the
     /// in-plane fit of the removal, `found` have a measured vector within `toleranceInvAngstrom`.
+    ///
+    /// `maximumVectorInvAngstrom` is the longest vector that `vectors` can hold (0: no limit). A spot past it is not counted: of a
+    /// ring there only the disks measured short of it are in `vectors`, and the share would fall for no fault of the orientation's.
     public static func predictedSpotsFound(vectors: [SIMD2<Double>], orientation: simd_double3x3, reflections: [ACOMReflection],
                                            toleranceInvAngstrom: Double = 0.02,
-                                           excitationSlabInvAngstrom: Double = matrixRemovalSlabInvAngstrom)
+                                           excitationSlabInvAngstrom: Double = matrixRemovalSlabInvAngstrom,
+                                           maximumVectorInvAngstrom: Double = 0)
         -> (found: Int, predicted: Int) {
         let spots = matrixSpots(reflections: reflections, orientation: orientation, excitationSlabInvAngstrom: excitationSlabInvAngstrom)
         guard !spots.isEmpty, let reach = vectors.map({ simd_length($0) }).max() else { return (0, 0) }
+        let counted = maximumVectorInvAngstrom > 0 ? min(reach + toleranceInvAngstrom, maximumVectorInvAngstrom) : reach + toleranceInvAngstrom
         let fitted = fittingInPlane(spots: spots, vectors: vectors, toleranceInvAngstrom: toleranceInvAngstrom).spots
-            .filter { simd_length($0) <= reach + toleranceInvAngstrom }
+            .filter { simd_length($0) <= counted }
         let found = fitted.reduce(0) { count, s in count + (vectors.contains { simd_length($0 - s) <= toleranceInvAngstrom } ? 1 : 0) }
         return (found, fitted.count)
     }
@@ -378,7 +384,7 @@ extension PhaseVectorMatcher {
     /// 3. the position takes that match only if its score is at least `keepFraction` of the position's own best score,
     ///    or, when the matrix's reflections are given (`explainedBy`), if at least as large a share of that match's
     ///    predicted spots is measured here as of its own orientation's, and at least two of them
-    ///    (``predictedSpotsFound(vectors:orientation:reflections:toleranceInvAngstrom:excitationSlabInvAngstrom:)``).
+    ///    (``predictedSpotsFound(vectors:orientation:reflections:toleranceInvAngstrom:excitationSlabInvAngstrom:maximumVectorInvAngstrom:)``).
     ///
     /// The second test is for patterns dense with precipitate spots: there the template correlation, a blurred image
     /// comparison, can prefer a zone that lies on the precipitate's spots, while the grain's zone is the one whose predicted
@@ -495,10 +501,12 @@ extension PhaseVectorMatcher {
                                                   maximumVectorInvAngstrom: maximumVectorInvAngstrom)
                 let theirs = predictedSpotsFound(vectors: vectors, orientation: theirOrientation, reflections: reflections,
                                                  toleranceInvAngstrom: toleranceInvAngstrom,
-                                                 excitationSlabInvAngstrom: excitationSlabInvAngstrom)
+                                                 excitationSlabInvAngstrom: excitationSlabInvAngstrom,
+                                                 maximumVectorInvAngstrom: maximumVectorInvAngstrom)
                 let mine = predictedSpotsFound(vectors: vectors, orientation: ownOrientation, reflections: reflections,
                                                toleranceInvAngstrom: toleranceInvAngstrom,
-                                               excitationSlabInvAngstrom: excitationSlabInvAngstrom)
+                                               excitationSlabInvAngstrom: excitationSlabInvAngstrom,
+                                               maximumVectorInvAngstrom: maximumVectorInvAngstrom)
                 // found/predicted compared without dividing: theirs.found / theirs.predicted >= mine.found / mine.predicted.
                 if theirs.found >= 2 && theirs.found * max(1, mine.predicted) >= mine.found * theirs.predicted {
                     return (field.results[dominant], theirOrientation)

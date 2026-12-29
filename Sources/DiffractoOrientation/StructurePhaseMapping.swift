@@ -10,9 +10,10 @@
 //       from its strong positions, every position classified against the variants, and the matches that random disks would give
 //       as well refused (ChanceMatchRule.swift, `falseDiscoveryRate`).
 //
-//  The reach is one number for all of it: the templates of the matrix and of every candidate are built to it, no disk beyond it
-//  is used, and it is the radius the chance guard counts stray vectors in. The reflections go a tolerance past the last disk
-//  used (`reflectionReachInvAngstrom`): a disk that no reflection can explain would be read as another phase's.
+//  The reach is one number for all of it: no disk beyond it is used, and it is the radius the chance guard counts stray vectors in.
+//  The reflections and the matrix's templates go a tolerance past the last disk used (`reflectionReachInvAngstrom`): a disk that
+//  no reflection can explain would be read as another phase's, or turn the matrix. The candidates' templates end at the reach.
+//  They only propose orientations, which are judged by the reflections.
 //
 //  Checked against planted truth (`StructurePhaseMappingTests`); the measurements on real data are in docs/parity.md under
 //  `classifyInTwoPasses`, made with these steps in this order.
@@ -25,7 +26,7 @@ import DiffractoCore
 /// The settings of ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:positions:maximumWorkers:isCancelled:progress:)``.
 /// The tolerances mean what they mean in `PhaseVectorSettings` and `PhaseOrientationSearchSettings`, with the same defaults.
 public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
-    /// How far from the origin the detector records, Å⁻¹: the templates are built to it, and no vector beyond it is used.
+    /// How far from the origin the detector records, Å⁻¹. No vector beyond it is used.
     public var reachInvAngstrom: Double
     /// Vectors longer than this are not used, Å⁻¹. 0, or a value beyond the reach, uses every vector up to the reach.
     public var maximumVectorInvAngstrom: Double
@@ -88,10 +89,10 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
         maximumVectorInvAngstrom > 0 ? min(maximumVectorInvAngstrom, reachInvAngstrom) : reachInvAngstrom
     }
 
-    /// How far the reflections go, Å⁻¹: a tolerance past the longest vector used, and at least to the reach. A disk is measured to
-    /// within the tolerances, so one just inside the longest vector can be a reflection's that lies just outside it. Without that
-    /// reflection the matrix's own ring there is left over at every position and read as a precipitate (Thronsen et al. 2024
-    /// cut their vectors at 0.68 Å⁻¹ against templates to 0.70).
+    /// How far the reflections and the matrix's templates go, Å⁻¹: a tolerance past the longest vector used, and at least to the reach.
+    /// A disk is measured to within the tolerances, so one just inside the longest vector can be a reflection's that lies just
+    /// outside it. Without that reflection the matrix's own ring there is left over at every position and read as a precipitate
+    /// (Thronsen et al. 2024 cut their vectors at 0.68 Å⁻¹ against templates to 0.70).
     public var reflectionReachInvAngstrom: Double {
         guard reachInvAngstrom > 0 else { return reachInvAngstrom }     // no reach at all: refused as such
         let covered = longestVectorInvAngstrom + max(0, matrixToleranceInvAngstrom, pairRadiusInvAngstrom)
@@ -339,8 +340,7 @@ extension PhaseVectorMatcher {
         let reflectionReach = settings.reflectionReachInvAngstrom
         let beam = settings.directBeamRadiusInvAngstrom
 
-        let matrixCandidate = try PhaseOrientationCandidate(name: matrix.name, crystal: matrix.crystal, kMax: reach,
-                                                            reflectionKMax: reflectionReach)
+        let matrixCandidate = try PhaseOrientationCandidate(name: matrix.name, crystal: matrix.crystal, kMax: reflectionReach)
         let matrixSymmetry = matrixCandidate.matcher.library.orientationSymmetry
         var phases: [TwoPassPhase] = []
         for c in candidates {
