@@ -496,8 +496,8 @@ against Python is in `docs/benchmarks.md`.
   where 5 % was asked for. With added disks, which are spread evenly as the twins' are, it stays under 1 %, so the likely cause is
   that the detection's own false disks are not. With wrong names
   counted too (theta' edge-on for face-on, T1 for theta') 1 to 9 % are wrong, and 21 % in B at 0.05 %.
-  With 4DSTEM Studio's defaults (0.5 %, reach 1.2 1/Å, slab 0.05 1/Å) scan A goes from 87.26 to 86.59 % with 39 → 20 false and T1
-  4 056 → 3 837. With T1 left out of the candidates, T1 positions called theta' go from 3 588 to 171 (A) and 2 307 to 12 (B).
+  With 4DSTEM Studio's disk threshold (0.5 %, reach 1.2 1/Å) and a slab of 0.05 1/Å (the app's own is 0.06) scan A goes from 87.26
+  to 86.59 % with 39 → 20 false and T1 4 056 → 3 837. With T1 left out of the candidates, T1 positions called theta' go from 3 588 to 171 (A) and 2 307 to 12 (B).
   The SPED scan of Zenodo 10.5281/zenodo.2652906 (section 2.4), every second position, disks at 1.2 %: 2 001 → 1 823 beta''. It has no
   truth map. Most of the 178 refused match one disk of two or more, and 83 % of them touch a kept position, so most are
   probably the needles' edges. The 7 521 of all positions in section 2.4 were counted before the rule.
