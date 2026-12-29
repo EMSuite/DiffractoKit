@@ -214,6 +214,13 @@ import DiffractoOrientation
         let apart = StructurePhaseMapping.Snapshot.RestoreError.malformed("the verdict and the reason at position 1 do not go together")
         #expect(refusal("no_phase_reason", .uint8([1, 2, 0, 255])) == apart)
         #expect(refusal("no_phase_reason", .uint8([1, 255, 255, 255])) != nil)
+        // Without the rule (a run of schema 1, or a rate of 1) nothing is refused as chance; with it the same column is read.
+        let chance = StructurePhaseMapping.Snapshot.RestoreError.malformed("a match refused as chance in a run without that rule")
+        #expect(refusal("no_phase_reason", .uint8([3, 255, 0, 255])) == chance)
+        #expect(refusal {
+            $0.columns["no_phase_reason"] = .uint8([3, 255, 0, 255])
+            $0.header.settings.falseDiscoveryRate = 0.05
+        } == nil)
         // Position 3 was not run.
         let ghost = StructurePhaseMapping.Snapshot.RestoreError.malformed("position 3 was not run and has a result")
         #expect(refusal("no_phase_reason", .uint8([1, 255, 0, 0])) == ghost)
@@ -231,6 +238,11 @@ import DiffractoOrientation
         #expect(Self.columns1.keys.allSatisfy { $0.allSatisfy(allowed.contains) })
         #expect { try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(#"{"schemaVersion": 3}"#.utf8)) } throws: {
             $0 as? StructurePhaseMapping.Snapshot.RestoreError == .newerSchema(3)
+        }
+        // From schema 2 on the rate is part of the run: a header that lost it is not read as a run without the rule.
+        let withoutRate = Self.header1.replacingOccurrences(of: #""schemaVersion": 1"#, with: #""schemaVersion": 2"#)
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(withoutRate.utf8))
         }
     }
 

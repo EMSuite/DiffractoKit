@@ -82,7 +82,7 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
     }
 
     /// The names stored runs hold (``StructurePhaseMapping/Snapshot``): they stay when a property is renamed.
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case reachInvAngstrom, maximumVectorInvAngstrom, matrixToleranceInvAngstrom, pairRadiusInvAngstrom, residualCutoffInvAngstrom
         case directBeamRadiusInvAngstrom, neighbourhoodRadius, usesNeighbourSupport, minimumPositions, usesFittedMatrixDistortion
         case falseDiscoveryRate

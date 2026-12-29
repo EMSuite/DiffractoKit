@@ -201,6 +201,10 @@ extension StructurePhaseMapping {
                 reflectionCounts = try container.decode([Int].self, forKey: .reflectionCounts)
                 excitationSlabsInvAngstrom = try container.decode([Double].self, forKey: .excitationSlabsInvAngstrom)
                 settings = try container.decode(StructurePhaseMappingSettings.self, forKey: .settings)
+                if schemaVersion >= 2 {  // Read as "no rule" only where a kit without the rule wrote the run.
+                    _ = try container.nestedContainer(keyedBy: StructurePhaseMappingSettings.CodingKeys.self, forKey: .settings)
+                        .decode(Double.self, forKey: .falseDiscoveryRate)
+                }
                 originX = try container.decode(Float.self, forKey: .originX)
                 originY = try container.decode(Float.self, forKey: .originY)
                 invAngstromPerPixel = try container.decode(Double.self, forKey: .invAngstromPerPixel)
@@ -357,6 +361,9 @@ extension StructurePhaseMapping {
             let reason = NoPhaseReason(rawValue: raw)
             guard reason != nil || raw == Self.noReason else { throw .malformed("no_phase_reason \(raw)") }
             reasons.append(reason)
+        }
+        guard !(header.settings.falseDiscoveryRate >= 1) || !reasons.contains(.noBetterThanChance) else {
+            throw .malformed("a match refused as chance in a run without that rule")
         }
 
         let template = try read.integers("matrix.template", n), euler = try read.floats("matrix.euler", 3 * n)
