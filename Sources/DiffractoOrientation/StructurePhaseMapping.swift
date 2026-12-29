@@ -7,7 +7,8 @@
 //    2. the grain rule, with the spot test (`regularizingMatrixOrientations(…explainedBy:)`);
 //    3. the matrix's spots removed, a neighbouring grain's too (`removingMatrixSpots(…neighbouringGrains:)`);
 //    4. the two passes on the whole pattern (`classifyInTwoPasses`): the guarded free search, the relationships learned
-//       from its strong positions, every position classified against the variants.
+//       from its strong positions, every position classified against the variants, and the matches that random disks would give
+//       as well refused (ChanceMatchRule.swift, `falseDiscoveryRate`).
 //
 //  The reach is one number for all of it: the templates and reflections of the matrix and of every candidate are built to
 //  it, and it is the radius the chance guard counts stray vectors in.
@@ -38,8 +39,20 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
     public var directBeamRadiusInvAngstrom: Double
     /// The grain rule's and the removal's neighbourhood, in scan positions to each side.
     public var neighbourhoodRadius: Int
-    /// The neighbour rule of the two passes (off by default, as there).
+    /// The neighbour rule of the two passes (off by default, as there). It calls positions with one disk of their own; one with two or
+    /// more that `falseDiscoveryRate` refused stays refused, whatever its neighbours are.
     public var usesNeighbourSupport: Bool
+    /// How many of the positions called a phase may be the work of random disks: 0.05 is one in twenty, among the positions with as many
+    /// disks of their own and for each phase. A position whose own disks match a phase no better than random disks do is the
+    /// matrix (``NoPhaseReason/noBetterThanChance``): not shown to be anything else, which is not the same as shown to hold nothing. Weak
+    /// precipitates go with the false ones, so phase fractions come out low where the disks are few or noisy.
+    ///
+    /// It is no promise about the map as a whole: a precipitate given another phase's name, and disks that are false in the same
+    /// place at many positions, are not random disks. On two published scans 0 to 13 % of the called positions lay on the matrix
+    /// (docs/parity.md, "False precipitates"). 1 switches the rule off: every match within the cut-off then counts, as up to
+    /// DiffractoKit 0.30. 0 does the opposite, as does a value that is no positive number: it refuses every match it judges. A
+    /// rate under 0.01 cannot call a few positions among very many.
+    public var falseDiscoveryRate: Double
     /// The fewest strong positions a relationship is learned from.
     public var minimumPositions: Int
     /// The matrix removal takes the detector's distortion into account (off by default): the stretch and the scale error are
@@ -54,7 +67,7 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
     public init(reachInvAngstrom: Double, maximumVectorInvAngstrom: Double = 0, matrixToleranceInvAngstrom: Double = 0.02,
                 pairRadiusInvAngstrom: Double = 0.02, residualCutoffInvAngstrom: Double = 0.07,
                 directBeamRadiusInvAngstrom: Double = 0.15, neighbourhoodRadius: Int = 2, usesNeighbourSupport: Bool = false,
-                minimumPositions: Int = 20, usesFittedMatrixDistortion: Bool = false) {
+                falseDiscoveryRate: Double = 0.05, minimumPositions: Int = 20, usesFittedMatrixDistortion: Bool = false) {
         self.reachInvAngstrom = reachInvAngstrom
         self.maximumVectorInvAngstrom = maximumVectorInvAngstrom
         self.matrixToleranceInvAngstrom = matrixToleranceInvAngstrom
@@ -63,14 +76,16 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
         self.directBeamRadiusInvAngstrom = directBeamRadiusInvAngstrom
         self.neighbourhoodRadius = neighbourhoodRadius
         self.usesNeighbourSupport = usesNeighbourSupport
+        self.falseDiscoveryRate = falseDiscoveryRate
         self.minimumPositions = minimumPositions
         self.usesFittedMatrixDistortion = usesFittedMatrixDistortion
     }
 
     /// The names stored runs hold (``StructurePhaseMapping/Snapshot``): they stay when a property is renamed.
-    private enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey {
         case reachInvAngstrom, maximumVectorInvAngstrom, matrixToleranceInvAngstrom, pairRadiusInvAngstrom, residualCutoffInvAngstrom
         case directBeamRadiusInvAngstrom, neighbourhoodRadius, usesNeighbourSupport, minimumPositions, usesFittedMatrixDistortion
+        case falseDiscoveryRate
     }
 
     /// Reads settings stored by this kit or an earlier one. A setting added after schema 1 of the snapshot is read with
@@ -88,6 +103,8 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
         usesNeighbourSupport = try container.decode(Bool.self, forKey: .usesNeighbourSupport)
         minimumPositions = try container.decode(Int.self, forKey: .minimumPositions)
         usesFittedMatrixDistortion = try container.decode(Bool.self, forKey: .usesFittedMatrixDistortion)
+        // Schema 2. Before it there was no rule, which is what 1 means.
+        falseDiscoveryRate = try container.decodeIfPresent(Double.self, forKey: .falseDiscoveryRate) ?? 1
     }
 }
 
@@ -120,12 +137,17 @@ public enum NoPhaseReason: UInt8, Sendable, CaseIterable {
     /// matrix's as well (the verdict is then `.matrix`); the disks are the matrix's pattern displaced as a whole; or the
     /// position has no matrix orientation, without which no variant can be placed.
     case noAcceptedMatch = 2
+    /// A phase matched within the cut-off, and random disks in place of the position's own match as well: with this many
+    /// disks beside the matrix's, such a match is expected by chance (``StructurePhaseMappingSettings/falseDiscoveryRate``). The
+    /// verdict is the matrix, or `.notIndexed` where the pattern shows no matrix disk.
+    case noBetterThanChance = 3
 
     public var displayName: String {
         switch self {
         case .tooFewDisks: "Too few disks"
         case .matrixRemovalLeftTooFew: "Nothing left after the matrix"
         case .noAcceptedMatch: "No match good enough"
+        case .noBetterThanChance: "No better than chance"
         }
     }
 }
@@ -134,7 +156,9 @@ public enum NoPhaseReason: UInt8, Sendable, CaseIterable {
 public struct StructurePhaseMapping: Sendable {
     /// The verdict of every position. Phase 0 is the matrix, phase k + 1 the k-th candidate. No verdict comes from a
     /// reference-library entry, so every `entryIndex` and the map's `matrixEntryIndex` are −1; `score`, `matchedCount`
-    /// and `survivingCount` are the final verdict's, `removedCount` the removal's.
+    /// and `survivingCount` are the final verdict's, `removedCount` the removal's. Where a match was refused
+    /// (``NoPhaseReason/noBetterThanChance``) the position has no score, match or runner-up here; what the refused phase had is
+    /// in `classification`.
     ///
     /// A position that was not run (`wasRun`) keeps the default result, whose verdict is `.noData`: read `wasRun` before
     /// counting that verdict as a pattern without disks.
@@ -230,7 +254,7 @@ public struct StructurePhaseMapping: Sendable {
 extension StructurePhaseMapping {
     /// The map of the final verdicts: phase 0 the matrix, phase k + 1 the k-th candidate (``map``).
     static func phaseMap(width: Int, height: Int, phaseNames: [String], verdicts: [PhaseOrientationVerdict],
-                         removedCounts: [Int]) -> PhaseMap {
+                         noBetterThanChance: [Bool], removedCounts: [Int]) -> PhaseMap {
         var map = PhaseMap(width: width, height: height, matrixEntryIndex: -1, phaseNames: phaseNames, matrixPhaseIndex: 0)
         for (i, v) in verdicts.enumerated() {
             var r = PhaseVectorResult()
@@ -240,10 +264,12 @@ extension StructurePhaseMapping {
             case .matrix: r.phaseIndex = 0
             case .notIndexed, .noData: r.phaseIndex = -1
             }
-            r.score = Float(v.score)
-            r.matchedCount = Int32(v.matchedCount)
             r.survivingCount = Int32(v.survivingCount)
             r.removedCount = Int32(removedCounts[i])
+            // Beside the matrix's index the numbers of a refused phase would read as the matrix's own.
+            if noBetterThanChance[i] { map.results[i] = r; continue }
+            r.score = Float(v.score)
+            r.matchedCount = Int32(v.matchedCount)
             if v.runnerUpPhaseIndex >= 0 {
                 r.runnerUpPhaseIndex = Int32(v.runnerUpPhaseIndex + 1)
                 r.runnerUpScore = Float(v.runnerUpScore)
@@ -270,7 +296,8 @@ extension PhaseVectorMatcher {
     ///     neighbouring grains of the removal (within `neighbourhoodRadius`), the neighbour rule, the distortion fit when it is
     ///     on (it pools the matrix disks of the chosen positions and needs 50 of them, else the run is the one without it),
     ///     and the relationships, which are learned from the chosen positions only (a choice with fewer than `minimumPositions` strong positions of a
-    ///     phase teaches none, and that phase keeps its free-search verdicts). A choice that is a rectangle gives the
+    ///     phase teaches none, and that phase keeps its free-search verdicts), and the false discovery rate, which judges a
+    ///     position with the chosen ones that have as many disks of their own. A choice that is a rectangle gives the
     ///     numbers of the scan cut to that rectangle.
     ///   - progress: 0 to 1; the matrix step reports up to 0.6, the regularization and the removal at 0.7 and 0.75, and the two
     ///     passes from 0.75 to 1 as they go (their search about every 1 % of the scan), so a long search is never shown as stalled.
@@ -355,6 +382,7 @@ extension PhaseVectorMatcher {
                                             originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                                             matrixReflections: matrixCandidate.reflections, scan: used, scanWidth: scanWidth,
                                             usesNeighbourSupport: settings.usesNeighbourSupport,
+                                            falseDiscoveryRate: settings.falseDiscoveryRate,
                                             minimumPositions: settings.minimumPositions,
                                             matrixToleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
                                             maximumWorkers: maximumWorkers, isCancelled: isCancelled,
@@ -367,12 +395,14 @@ extension PhaseVectorMatcher {
         }
         let reasons: [NoPhaseReason?] = two.verdicts.enumerated().map { i, v -> NoPhaseReason? in
             guard wasRun[i], v.verdict != .indexed else { return nil }
+            if two.noBetterThanChance[i] { return .noBetterThanChance }
             if usableCount(used[i]) < ACOMMatcher.minimumPeakCount { return .tooFewDisks }
             return usableCount(residual.scan[i]) <= search.directMatrixMaximumVectors ? .matrixRemovalLeftTooFew : .noAcceptedMatch
         }
 
         let map = StructurePhaseMapping.phaseMap(width: scanWidth, height: scanHeight, phaseNames: [matrix.name] + candidates.map(\.name),
-                                                 verdicts: two.verdicts, removedCounts: residual.removedCounts)
+                                                 verdicts: two.verdicts, noBetterThanChance: two.noBetterThanChance,
+                                                 removedCounts: residual.removedCounts)
         // The residual in the input's positions: the removal keeps the order, so what it left is a subsequence of the peaks.
         let measuredResidual = correction == nil ? residual : MatrixResidualScan(
             scan: run.indices.map { measuredPeaks(run[$0], corrected: used[$0], left: residual.scan[$0]) },

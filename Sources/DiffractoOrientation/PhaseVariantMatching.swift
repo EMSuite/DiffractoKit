@@ -32,6 +32,21 @@ struct VariantScorer {
     let pairRadiusInvAngstrom: Double
     let matrixToleranceInvAngstrom: Double
 
+    /// One variant at a position's matrix orientation, before the in-plane fit: what does not depend on the disks.
+    struct Placed {
+        let orientation: simd_double3x3
+        /// Its predicted spots, at least one.
+        let spots: [SIMD2<Double>]
+
+        /// The variant `relation` (precipitate to matrix) at `matrixOrientation`; nil when it predicts no spot.
+        init?(relation: simd_double3x3, matrixOrientation: simd_double3x3, reflections: [ACOMReflection], excitationSlabInvAngstrom: Double) {
+            orientation = relation.transpose * matrixOrientation
+            spots = PhaseVectorMatcher.matrixSpots(reflections: reflections, orientation: orientation,
+                                                   excitationSlabInvAngstrom: excitationSlabInvAngstrom)
+            if spots.isEmpty { return nil }
+        }
+    }
+
     /// One variant laid on the pattern.
     struct Trial {
         /// The variant's predicted spots with the in-plane fit applied.
@@ -52,17 +67,14 @@ struct VariantScorer {
         var ownVectors = 0
         /// Those of them within the pair radius of a spot of the phase.
         var ownMatched = 0
+        /// The mean distance of those to their spots, Å⁻¹; 0 when there is none.
+        var meanMatchedDistance = 0.0
     }
 
-    /// The variant `relation` (precipitate to matrix) at `matrixOrientation`, fitted in the plane and scored; nil when it
-    /// predicts no spot.
-    func trial(relation: simd_double3x3, matrixOrientation: simd_double3x3, reflections: [ACOMReflection],
-               excitationSlabInvAngstrom: Double) -> Trial? {
-        let m = relation.transpose * matrixOrientation
-        let predicted = PhaseVectorMatcher.matrixSpots(reflections: reflections, orientation: m,
-                                                       excitationSlabInvAngstrom: excitationSlabInvAngstrom)
-        guard !predicted.isEmpty else { return nil }
-        let fitted = PhaseVectorMatcher.fittingInPlane(spots: predicted, vectors: vectors, toleranceInvAngstrom: pairRadiusInvAngstrom)
+    /// The variant fitted in the plane and scored.
+    func trial(_ variant: Placed) -> Trial {
+        let m = variant.orientation
+        let fitted = PhaseVectorMatcher.fittingInPlane(spots: variant.spots, vectors: vectors, toleranceInvAngstrom: pairRadiusInvAngstrom)
         let (value, matched) = score(of: fitted.spots)
         let c = cos(fitted.rotationRad), s = sin(fitted.rotationRad)
         let turned = simd_double3x3(columns: (c * m.columns.0 - s * m.columns.1, s * m.columns.0 + c * m.columns.1, m.columns.2))
@@ -97,9 +109,11 @@ struct VariantScorer {
             for (k, sp) in spots.enumerated() { let d = simd_length(u - sp); if d < distance { distance = d; nearest = k } }
             guard distance.isFinite, distance <= pairRadiusInvAngstrom else { continue }   // infinite: no spot to pair with
             out.ownMatched += 1
+            out.meanMatchedDistance += distance
             if !matrixSpots.contains(where: { simd_length($0 - spots[nearest]) <= matrixToleranceInvAngstrom }) { own.insert(nearest) }
         }
         out.specific = own.count
+        out.meanMatchedDistance /= Double(max(1, out.ownMatched))
         return out
     }
 
@@ -130,7 +144,9 @@ struct VariantScorer {
 ///
 /// It ranks, it does not decide: the best of several wrong candidates is first too, and the matrix alone scores well with any
 /// variant beside it. Read the score against the map's cut-off (`residualCutoffInvAngstrom`) and against
-/// ``Candidate/rotatedAwayScore``, and ``Candidate/matchedOwnCount`` for what the matrix does not explain.
+/// ``Candidate/rotatedAwayScore``, and ``Candidate/matchedOwnCount`` for what the matrix does not explain. A match within the
+/// cut-off can still have been refused by the map, which judges it with the rest of the scan
+/// (``NoPhaseReason/noBetterThanChance``).
 public struct PhaseVariantMatch: Sendable, Equatable {
 
     /// One variant of one relationship of one phase.
@@ -272,9 +288,9 @@ extension PhaseVectorMatcher {
             var own: [Entry] = []
             for (r, relationship) in phase.relationships.enumerated() {
                 for (v, relation) in relationship.variants.enumerated() {
-                    guard let trial = scorer.trial(relation: relation, matrixOrientation: matrixOrientation, reflections: phase.reflections,
-                                                   excitationSlabInvAngstrom: phase.excitationSlabInvAngstrom) else { continue }
-                    own.append(Entry(phase: p, relationship: r, variant: v, trial: trial, group: 0))
+                    guard let placed = VariantScorer.Placed(relation: relation, matrixOrientation: matrixOrientation, reflections: phase.reflections,
+                                                            excitationSlabInvAngstrom: phase.excitationSlabInvAngstrom) else { continue }
+                    own.append(Entry(phase: p, relationship: r, variant: v, trial: scorer.trial(placed), group: 0))
                 }
             }
             let seen: [[SIMD2<Double>]] = own.map { entry in

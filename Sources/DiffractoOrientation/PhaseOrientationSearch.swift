@@ -132,10 +132,13 @@ public struct PhaseOrientationVerdict: Sendable, Equatable {
     /// The best other phase, and its score; −1 and NaN when there is none.
     public var runnerUpPhaseIndex: Int = -1
     public var runnerUpScore: Double = .nan
+    /// The mean distance of the matched own vectors to their spots, Å⁻¹ (scored on the whole pattern only; else 0): with
+    /// `matchedCount`, what ``ChanceMatchRule`` compares. Spent once the rule has run: not in ``==``, not in a stored run.
+    var meanMatchedDistanceInvAngstrom: Double = 0
 
     public init() {}
 
-    // Every stored property, with NaN equal to NaN (an unscored position equals itself). A new property must be added here.
+    // Every public property, with NaN equal to NaN (an unscored position equals itself). A new one must be added here.
     public static func == (a: Self, b: Self) -> Bool {
         func same(_ x: Double, _ y: Double) -> Bool { x == y || (x.isNaN && y.isNaN) }
         return a.verdict == b.verdict && a.phaseIndex == b.phaseIndex && a.orientation == b.orientation && same(a.score, b.score)

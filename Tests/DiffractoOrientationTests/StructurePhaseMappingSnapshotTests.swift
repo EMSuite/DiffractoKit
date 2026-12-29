@@ -53,6 +53,7 @@ import DiffractoOrientation
         #expect(back.residual == run.residual && back.matrixDistortion == run.matrixDistortion)
         #expect(back.classification.verdicts == run.classification.verdicts && back.classification.freeSearch == run.classification.freeSearch)
         #expect(back.classification.neighbourSupported == run.classification.neighbourSupported)
+        #expect(back.classification.noBetterThanChance == run.classification.noBetterThanChance)
         #expect(zip(back.classification.relationAnglesRad, run.classification.relationAnglesRad).allSatisfy { same($0, $1) })
         #expect(back.classification.relationships.map { $0.map(\.relation) } == run.classification.relationships.map { $0.map(\.relation) })
         #expect(back.classification.relationships.map { $0.map(\.variants) } == run.classification.relationships.map { $0.map(\.variants) })
@@ -78,6 +79,17 @@ import DiffractoOrientation
         let back = try StructurePhaseMapping(snapshot: Self.stored(run.snapshot), matrix: Self.matrix, candidates: [Self.copper, Self.beta])
         Self.expectSame(run, back, scan: scan)
         // Stored again it is the same data, so a session saved twice does not drift.
+        #expect(back.snapshot == run.snapshot)
+    }
+
+    /// Positions refused as no better than chance (DiffractoKit#301) come back refused, without the refused phase's numbers in the map.
+    /// Mutations: the flags rebuilt as false; the map rebuilt without them.
+    @Test func aStoredRunKeepsWhatChanceRefused() throws {
+        let scan = ChanceMatchRuleTests.withFalseDisks(try Self.planted.get(), count: 2, seed: 1)
+        let run = try Self.run(scan, candidates: [Self.beta])
+        #expect(run.noPhaseReasons.contains(.noBetterThanChance) && run.snapshot.header.settings.falseDiscoveryRate == 0.05)
+        let back = try StructurePhaseMapping(snapshot: Self.stored(run.snapshot), matrix: Self.matrix, candidates: [Self.beta])
+        Self.expectSame(run, back, scan: scan)
         #expect(back.snapshot == run.snapshot)
     }
 
@@ -114,7 +126,7 @@ import DiffractoOrientation
         #expect(refusal(Self.copper) == .otherStructure("Cu"))
         #expect(refusal(Self.matrix, [Self.copper]) == .otherStructure("Cu"))
         #expect(refusal(Self.matrix, []) == .otherCandidateCount(expected: 1, given: 0))
-        #expect(refusal { $0.header.schemaVersion = 2 } == .newerSchema(2))
+        #expect(refusal { $0.header.schemaVersion = 3 } == .newerSchema(3))
         #expect(refusal { $0.header.schemaVersion = 0 } == .malformed("the schema version"))
         #expect(refusal { $0.header.fingerprintVersion += 1 } == .otherFingerprintVersion(good.header.fingerprintVersion + 1))
         #expect(refusal { $0.header.reflectionCounts[1] += 1 } == .otherReflections("beta''"))
@@ -202,6 +214,13 @@ import DiffractoOrientation
         let apart = StructurePhaseMapping.Snapshot.RestoreError.malformed("the verdict and the reason at position 1 do not go together")
         #expect(refusal("no_phase_reason", .uint8([1, 2, 0, 255])) == apart)
         #expect(refusal("no_phase_reason", .uint8([1, 255, 255, 255])) != nil)
+        // Without the rule (a run of schema 1, or a rate of 1) nothing is refused as chance; with it the same column is read.
+        let chance = StructurePhaseMapping.Snapshot.RestoreError.malformed("a match refused as chance in a run without that rule")
+        #expect(refusal("no_phase_reason", .uint8([3, 255, 0, 255])) == chance)
+        #expect(refusal {
+            $0.columns["no_phase_reason"] = .uint8([3, 255, 0, 255])
+            $0.header.settings.falseDiscoveryRate = 0.05
+        } == nil)
         // Position 3 was not run.
         let ghost = StructurePhaseMapping.Snapshot.RestoreError.malformed("position 3 was not run and has a result")
         #expect(refusal("no_phase_reason", .uint8([1, 255, 0, 0])) == ghost)
@@ -217,8 +236,13 @@ import DiffractoOrientation
     @Test func theStoredFormIsReadableAcrossVersions() throws {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_.")
         #expect(Self.columns1.keys.allSatisfy { $0.allSatisfy(allowed.contains) })
-        #expect { try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(#"{"schemaVersion": 2}"#.utf8)) } throws: {
-            $0 as? StructurePhaseMapping.Snapshot.RestoreError == .newerSchema(2)
+        #expect { try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(#"{"schemaVersion": 3}"#.utf8)) } throws: {
+            $0 as? StructurePhaseMapping.Snapshot.RestoreError == .newerSchema(3)
+        }
+        // From schema 2 on the rate is part of the run: a header that lost it is not read as a run without the rule.
+        let withoutRate = Self.header1.replacingOccurrences(of: #""schemaVersion": 1"#, with: #""schemaVersion": 2"#)
+        #expect(throws: DecodingError.self) {
+            try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: Data(withoutRate.utf8))
         }
     }
 
@@ -300,6 +324,7 @@ import DiffractoOrientation
         settings.usesNeighbourSupport = false
         settings.minimumPositions = 11
         settings.usesFittedMatrixDistortion = true
+        settings.falseDiscoveryRate = 1  // Schema 1 knew no rule against chance matches: read as switched off.
         #expect(header.settings == settings)
         // Both flags are off by default, so each has to be read once as on: here the other one.
         let flags = Self.header1.replacingOccurrences(of: #""usesNeighbourSupport": false"#, with: #""usesNeighbourSupport": true"#)
@@ -349,19 +374,24 @@ import DiffractoOrientation
         #expect(taught[0][0].variants == [50, 51].map(Self.columnwise))
         #expect(taught[1].map(\.variants) == [[60], [70, 71, 72]].map { $0.map(Self.columnwise) })
 
-        // Written as read: the same names, types and keys, none more and none less.
+        // Written as read: the same names, types and keys, none more and none less but for what schema 2 added.
         let again = run.snapshot
         #expect(again.columns == Self.columns1)
         func object(_ data: Data) throws -> NSDictionary { try #require(try JSONSerialization.jsonObject(with: data) as? NSDictionary) }
-        #expect(try object(JSONEncoder().encode(again.header)) == object(Data(Self.header1.utf8)))
+        func header2(rate: String) -> Data {
+            Data(Self.header1.replacingOccurrences(of: #""schemaVersion": 1"#, with: #""schemaVersion": 2"#)
+                .replacingOccurrences(of: #""minimumPositions": 11"#, with: #""minimumPositions": 11, "falseDiscoveryRate": \#(rate)"#).utf8)
+        }
+        #expect(try object(JSONEncoder().encode(again.header)) == object(header2(rate: "1")))
+        #expect(try JSONDecoder().decode(StructurePhaseMapping.Snapshot.Header.self, from: header2(rate: "0.03")).settings.falseDiscoveryRate == 0.03)
     }
 
     /// The numbers the codes are stored as.
     @Test func theStoredCodesAreFixed() {
         #expect(PhaseVerdict.allCases.map(\.rawValue) == [0, 1, 2, 3])
         #expect([PhaseVerdict.matrix, .indexed, .notIndexed, .noData].map(\.rawValue) == [0, 1, 2, 3])
-        #expect(NoPhaseReason.allCases.count == 3)
-        #expect([NoPhaseReason.tooFewDisks, .matrixRemovalLeftTooFew, .noAcceptedMatch].map(\.rawValue) == [0, 1, 2])
+        #expect(NoPhaseReason.allCases.count == 4)
+        #expect([NoPhaseReason.tooFewDisks, .matrixRemovalLeftTooFew, .noAcceptedMatch, .noBetterThanChance].map(\.rawValue) == [0, 1, 2, 3])
     }
 
     /// The structures' slabs are the run's, whatever the caller's candidate says, and a column a later kit added does no harm.

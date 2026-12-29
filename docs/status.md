@@ -130,6 +130,7 @@ merged as kit functions; none is used by `PhaseVectorMatcher.map`. State of 2026
 | guard | #95 | A displaced matrix pattern is never a phase (inside `classifyInTwoPasses`) |
 | input | #96 | The detector's distortion measured on the matrix's spots, for a scan with no ring (`matrixSpotDistortion`); an option of the matrix removal in `mapFromStructures`, off by default (#282) |
 | guard | #103 | A neighbouring grain's spots are no phase's vectors: a grain boundary is not called a precipitate (inside `classifyInTwoPasses`) |
+| guard | #301 | A match that random disks in its place would give as well is no phase: a false discovery rate of 5 % over the scan (inside `classifyInTwoPasses`, `falseDiscoveryRate`), with its own reason (`NoPhaseReason.noBetterThanChance`) |
 | report | #107 | Which variants predict the same spots within the reach and cannot be told apart (`indistinguishableVariants`) |
 | one call | #99 | Steps 1 to 4 chained with the values they share, returning a `PhaseMap` (`mapFromStructures`); the call an application makes. It runs every position or a choice of them, and says why a position has no phase (#281) |
 | stored | 4DSTEM-Studio#576 | A finished run as plain columns and a small Codable header (`StructurePhaseMapping.snapshot`), and the run rebuilt from them and the structures without matching anything again: the same map, orientations, claims and matches |
@@ -139,7 +140,10 @@ Where it stands against the bar (typed zone axes through `map`):
 
 - Thronsen et al. dataset A, stride 3: 28 771 of 29 241 positions (98.39 %) with 103 matrix positions called a phase,
   against 28 858 (98.69 %) and 104. With the neighbour rule 98.51 % and 112. The positions that decide it show one vector of
-  their own: the precipitate edges.
+  their own: the precipitate edges. Measured before the guard of #301, which is on by default since.
+- The guard of #301, measured on the same scan with another disk list (relative threshold 0.15 %, slabs 0.3 and 0.06 1/Å): 97.48 %
+  right and 94 matrix positions called a phase, against 97.71 % and 110 without it. At a threshold of 0.05 % it is 86.62 % and 284
+  against 33.19 % and 17 513. What it costs, and scan B: `docs/parity.md`, "False precipitates".
 - The synthetic three-grain demo: relationship 0.03 degrees from the planted one, all nine precipitates found, nothing
   labelled outside them.
 - Planted pairs (`TwoPassOtherMaterialsTests`):

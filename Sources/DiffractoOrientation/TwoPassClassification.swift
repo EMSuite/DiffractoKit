@@ -16,7 +16,10 @@
 //       (`patternWithoutNeighbouringGrainSpots`, DiffractoKit#103);
 //    4. a phase is called where at least two vectors lie on no matrix spot (the "firm" rule). Optionally a position with one
 //       such vector is called too when one of its eight neighbours is firm with the same phase at the same orientation
-//       (precipitates are connected; applied once, so it cannot creep).
+//       (precipitates are connected; applied once, so it cannot creep);
+//    5. of the positions called in step 4 on two or more own vectors, those that match no better than random disks do are
+//       the matrix after all, at a false discovery rate over the scan (ChanceMatchRule.swift, DiffractoKit#301). It is applied
+//       before the neighbour rule, which then has only the kept positions to lean on.
 //
 //  Measured on Thronsen et al. dataset A, stride 3: see docs/parity.md. The one-vector positions are the precipitate edges;
 //  no rule on them reaches both numbers of the typed zone axes (positions right, matrix positions called a phase). Tried
@@ -47,7 +50,7 @@ extension MatrixOrientationField {
     }
 }
 
-/// A phase for ``PhaseVectorMatcher/classifyInTwoPasses(residual:matrixOrientations:phases:matrixSymmetry:settings:originX:originY:invAngstromPerPixel:matrixReflections:scan:scanWidth:usesNeighbourSupport:minimumPositions:matrixToleranceInvAngstrom:maximumWorkers:isCancelled:progress:)``.
+/// A phase for ``PhaseVectorMatcher/classifyInTwoPasses(residual:matrixOrientations:phases:matrixSymmetry:settings:originX:originY:invAngstromPerPixel:matrixReflections:scan:scanWidth:usesNeighbourSupport:falseDiscoveryRate:minimumPositions:matrixToleranceInvAngstrom:maximumWorkers:isCancelled:progress:)``.
 public struct TwoPassPhase: Sendable {
     public let candidate: PhaseOrientationCandidate
     /// The phase's symmetry, by which its relationships are clustered and its variants counted.
@@ -78,6 +81,11 @@ public struct TwoPassClassification: Sendable {
     public let relationAnglesRad: [Double]
     /// True where the verdict is a phase only because a neighbouring position is firmly that phase (the neighbour rule).
     public let neighbourSupported: [Bool]
+    /// True where a phase matched within the cut-off and was refused because random disks match as well (the false discovery
+    /// rate). The verdict is then `.matrix`, or `.notIndexed` where the pattern shows no matrix disk, with the refused phase, its
+    /// score and its counts kept for diagnosis. False where
+    /// the free search named another phase, one without a relationship, and took the refused one's place.
+    public let noBetterThanChance: [Bool]
 }
 
 extension PhaseVectorMatcher {
@@ -150,7 +158,8 @@ extension PhaseVectorMatcher {
     ///   - matrixOrientations: the matrix orientation of every position, with the removal's in-plane correction applied
     ///     (``MatrixOrientationField/correctedOrientations(inPlaneCorrectionsRad:)``).
     ///   - settings: the free search's settings. The classification against the variants uses the same pair radius, cut-off
-    ///     and vector limits without the chance guard: the variants are few, and that is today's known-variants rule.
+    ///     and vector limits without the chance guard, which judges a position by itself; `falseDiscoveryRate` judges it with
+    ///     the others.
     ///   - matrixReflections: when given, the phase-specific-reflection guard of the classification against the variants is
     ///     applied (the matrix orientations are already corrected, so no further correction is passed).
     ///   - scan: every peak of every position, the matrix's included. When given together with `matrixReflections`, the
@@ -160,6 +169,10 @@ extension PhaseVectorMatcher {
     ///   - usesNeighbourSupport: the neighbour rule of step 4 (needs `scan`, `matrixReflections` and `scanWidth`). Off by
     ///     default: it finds more of a precipitate's edge and calls more matrix positions a phase, and a false precipitate
     ///     is the worse error.
+    ///   - falseDiscoveryRate: the share that random disks may have of the positions called a phase (step 5 of the file header),
+    ///     for each number of own vectors and each phase. 1 or more switches the rule off; a value that is not a positive number refuses every position it judges. Needs
+    ///     `scan` and `matrixReflections`. A position called by the free search alone (its phase taught no relationship) has
+    ///     passed that search's own chance guard and is not judged again, nor is one called by the neighbour rule.
     ///   - minimumPositions: the fewest strong positions a relationship is learned from.
     ///   - matrixToleranceInvAngstrom: how near a vector must lie to a predicted matrix spot to be the matrix's, Å⁻¹: the
     ///     tolerance the removal was run with (DiffractoKit#106). It decides which removed vectors are the position's own
@@ -176,6 +189,7 @@ extension PhaseVectorMatcher {
                                            matrixReflections: [ACOMReflection]? = nil,
                                            scan: [[SIMD2<Double>]]? = nil, scanWidth: Int = 0,
                                            usesNeighbourSupport: Bool = false,
+                                           falseDiscoveryRate: Double = 0.05,
                                            minimumPositions: Int = 20,
                                            matrixToleranceInvAngstrom: Double = 0.02,
                                            maximumWorkers: Int? = nil,
@@ -235,20 +249,37 @@ extension PhaseVectorMatcher {
         if isCancelled?() == true { return nil }
         progress?(0.85)
 
-        // 3 and 4. every position against the variants.
+        // 3 to 5. every position against the variants.
         let sets = zip(candidates, relationships).map { PhaseVariantSet(candidate: $0, relationships: $1) }
         let onAllSpots = scan != nil && matrixReflections != nil
         // On worker threads, as the free search: a position reads only what the learning fixed and writes only its own slot, so
         // the worker count moves no number (#224). The neighbour rule reads the neighbours' verdicts and stays after the loop.
-        let pass = SecondPass(residual: residual, matrixOrientations: matrixOrientations, phases: sets, relationships: relationships,
+        let pass = SecondPass(residual: residual, matrixOrientations: matrixOrientations, phases: sets,
                               settings: passTwo, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                               matrixReflections: matrixReflections, scan: scan, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
-                              freeSearch: free, hasUnusableMatrix: hasUnusableMatrix)
+                              hasUnusableMatrix: hasUnusableMatrix)
+        let judgesChance = onAllSpots && !(falseDiscoveryRate >= 1)
+        let share = judgesChance ? 0.02 : 0.15     // the twins of step 5 take the rest
         var secondProgress: (@Sendable (Double) -> Void)?
-        if let progress { secondProgress = { @Sendable fraction in progress(0.85 + 0.15 * fraction) } }
+        if let progress { secondProgress = { @Sendable fraction in progress(0.85 + share * fraction) } }
         guard let second = pass.run(maximumWorkers: maximumWorkers, isCancelled: isCancelled, progress: secondProgress) else { return nil }
-        var verdicts = second.verdicts
-        let single = second.single   // indexed on one own vector: for the neighbour rule
+        var verdicts = second.map(\.verdict)
+        let single = second.map(\.single)   // indexed on one own vector: for the neighbour rule
+        var refused = [Bool](repeating: false, count: total)
+        if judgesChance {
+            var twinProgress: (@Sendable (Double) -> Void)?
+            if let progress { twinProgress = { @Sendable fraction in progress(0.85 + share + (0.15 - share) * fraction) } }
+            guard let chance = pass.noBetterThanChance(verdicts, falseDiscoveryRate: falseDiscoveryRate, maximumWorkers: maximumWorkers,
+                                                       isCancelled: isCancelled, progress: twinProgress) else { return nil }
+            progress?(1)
+            refused = chance
+            for i in 0..<total where refused[i] { verdicts[i].verdict = residual.removedCounts[i] > 0 ? .matrix : .notIndexed; verdicts[i].orientation = nil }
+        }
+        // A phase with no learned relationship stays on the guarded free search.
+        for i in 0..<total where verdicts[i].verdict != .indexed && free[i].verdict == .indexed && relationships[free[i].phaseIndex].isEmpty {
+            verdicts[i] = free[i]
+            refused[i] = false
+        }
         var supported = [Bool](repeating: false, count: total)
         if usesNeighbourSupport, onAllSpots, scanWidth > 0, total % scanWidth == 0 {
             let height = total / scanWidth
@@ -285,17 +316,16 @@ extension PhaseVectorMatcher {
             }.min() ?? .nan
         }
         return TwoPassClassification(verdicts: verdicts, freeSearch: free, relationships: relationships, relationAnglesRad: angles,
-                                     neighbourSupported: supported)
+                                     neighbourSupported: supported, noBetterThanChance: refused)
     }
 }
 
-/// The classification against the variants (steps 3 and 4 of the file header) at every position of a scan: what every position
+/// The classification against the variants (steps 3 to 5 of the file header) at every position of a scan: what every position
 /// reads, fixed before the pass begins.
 private struct SecondPass: Sendable {
     let residual: MatrixResidualScan
     let matrixOrientations: [simd_double3x3?]
     let phases: [PhaseVariantSet]
-    let relationships: [[LearnedOrientationRelationship]]
     /// The free search's settings without the chance guard.
     let settings: PhaseOrientationSearchSettings
     let originX: Float, originY: Float
@@ -303,38 +333,37 @@ private struct SecondPass: Sendable {
     let matrixReflections: [ACOMReflection]?
     let scan: [[SIMD2<Double>]]?
     let matrixToleranceInvAngstrom: Double
-    let freeSearch: [PhaseOrientationVerdict]
     let hasUnusableMatrix: [Bool]
 
-    /// One position's verdict under the firm rule, and the verdict it would have on one vector of its own (for the neighbour
-    /// rule; nil where that is not the case). It reads no other position's verdict.
-    func classify(_ i: Int) -> (verdict: PhaseOrientationVerdict, single: PhaseOrientationVerdict?) {
-        // The whole pattern, without what the removal took for a neighbouring grain (DiffractoKit#103).
-        var whole: [SIMD2<Double>]? = scan?[i]
-        if let all = whole, let reflections = matrixReflections {
-            whole = PhaseVectorMatcher.patternWithoutNeighbouringGrainSpots(
-                all: all, left: residual.scan[i], matrixOrientation: matrixOrientations[i],
-                matrixReflections: reflections, originX: originX, originY: originY,
-                invAngstromPerPixel: invAngstromPerPixel,
-                matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
-                directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom)
-        }
+    func pattern(at i: Int) -> PositionPattern {
+        guard let all = scan?[i] else { return PositionPattern(left: residual.scan[i], whole: nil) }
+        guard let reflections = matrixReflections else { return PositionPattern(left: residual.scan[i], whole: all) }
+        let whole = PhaseVectorMatcher.patternWithoutNeighbouringGrainSpots(
+            all: all, left: residual.scan[i], matrixOrientation: matrixOrientations[i],
+            matrixReflections: reflections, originX: originX, originY: originY,
+            invAngstromPerPixel: invAngstromPerPixel,
+            matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
+            directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom)
+        return PositionPattern(left: residual.scan[i], whole: whole)
+    }
+
+    /// The verdict of `pattern` at position `i` under the firm rule, and the verdict it would have on one vector of its own (for
+    /// the neighbour rule; nil where that is not the case). It reads no other position's verdict. `placed`: what the phases
+    /// predict there, when the caller has it.
+    func classify(_ pattern: PositionPattern, at i: Int, placed: PhaseVectorMatcher.PlacedVariants? = nil) -> (verdict: PhaseOrientationVerdict, single: PhaseOrientationVerdict?) {
         var single: PhaseOrientationVerdict?
-        var v = PhaseVectorMatcher.classifyAgainstVariants(
-            peaks: residual.scan[i], removedCount: residual.removedCounts[i],
-            matrixOrientation: matrixOrientations[i], phases: phases, settings: settings,
+        var v = PhaseVectorMatcher.classifyAgainst(
+            phases, placed: placed, peaks: pattern.left, removedCount: residual.removedCounts[i],
+            matrixOrientation: matrixOrientations[i], settings: settings,
             originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
             matrixReflections: matrixReflections, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
-            allPeaks: whole, countsSingleOwnVector: true)
+            allPeaks: pattern.whole, countsSingleOwnVector: true)
         let onAllSpots = scan != nil && matrixReflections != nil
         if onAllSpots, matrixOrientations[i] != nil, v.verdict == .indexed, v.survivingCount <= settings.directMatrixMaximumVectors {
             single = v
             v.verdict = .matrix
             v.orientation = nil
         }
-        // A phase with no learned relationship stays on the guarded free search.
-        let free = freeSearch[i]
-        if v.verdict != .indexed, free.verdict == .indexed, relationships[free.phaseIndex].isEmpty { v = free }
         if hasUnusableMatrix[i] {
             single = nil
             if v.verdict == .indexed { v.verdict = .notIndexed; v.orientation = nil }
@@ -342,41 +371,109 @@ private struct SecondPass: Sendable {
         return (v, single)
     }
 
-    /// ``classify(_:)`` at every position, dealt to the workers round-robin. nil when the run was cancelled.
+    /// ``classify(_:at:)`` at every position. nil when the run was cancelled.
     func run(maximumWorkers: Int?, isCancelled: (@Sendable () -> Bool)?, progress: (@Sendable (Double) -> Void)?)
-        -> (verdicts: [PhaseOrientationVerdict], single: [PhaseOrientationVerdict?])? {
-        let total = residual.scan.count
-        var verdicts = [PhaseOrientationVerdict](repeating: PhaseOrientationVerdict(), count: total)
-        var single = [PhaseOrientationVerdict?](repeating: nil, count: total)
-        guard total > 0 else { return (verdicts, single) }
+        -> [(verdict: PhaseOrientationVerdict, single: PhaseOrientationVerdict?)]? {
+        onWorkers(residual.scan.count, maximumWorkers: maximumWorkers, isCancelled: isCancelled, progress: progress) {
+            classify(pattern(at: $0), at: $0)
+        }
+    }
+
+    /// Step 5: true where `verdicts` calls a phase that the twins of the scan match as well (``ChanceMatchRule``). Every position
+    /// with more own vectors than the firm rule asks for is judged with those that have as many; a number of own vectors at
+    /// which no phase was called needs no twins. nil when the run was cancelled.
+    ///
+    /// The twins come in two rounds: a few of every position, then more where a match that no twin equals was refused because
+    /// they were too few to tell.
+    func noBetterThanChance(_ verdicts: [PhaseOrientationVerdict], falseDiscoveryRate: Double, maximumWorkers: Int?,
+                            isCancelled: (@Sendable () -> Bool)?, progress: (@Sendable (Double) -> Void)?) -> [Bool]? {
+        var groups: [Int: [Int]] = [:]
+        for (i, v) in verdicts.enumerated() where matrixOrientations[i] != nil && !hasUnusableMatrix[i] && v.survivingCount > settings.directMatrixMaximumVectors {
+            groups[v.survivingCount, default: []].append(i)
+        }
+        groups = groups.filter { $0.value.contains { verdicts[$0].verdict == .indexed } }
+        // In the scan's order, and the places drawn by that order: a choice of positions gives the numbers of the scan cut to it.
+        let judged = groups.values.joined().sorted()
+        let rank = Dictionary(uniqueKeysWithValues: judged.enumerated().map { ($1, $0) })
+
+        /// The fits of `count` twins of each of `positions`, those without a phase left out; the `round` draws other places than the
+        /// one before it.
+        func twins(of positions: [Int], count: [Int], round: Int, from start: Double, to end: Double) -> [Int: [OwnDiskFit]]? {
+            var part: (@Sendable (Double) -> Void)?
+            if let progress { part = { @Sendable fraction in progress(start + (end - start) * fraction) } }
+            let seeds = positions.map { rank[$0]! + round * judged.count }
+            let fits = onWorkers(positions.count, maximumWorkers: maximumWorkers, isCancelled: isCancelled, progress: part) { k -> [OwnDiskFit] in
+                let i = positions[k], own = pattern(at: i)
+                let placed = PhaseVectorMatcher.PlacedVariants(phases: phases, matrixOrientation: matrixOrientations[i]!, matrixReflections: matrixReflections)
+                let region = region(avoiding: placed.matrixSpots ?? [])
+                var places = TwinPlaces(seed: seeds[k])
+                return (0..<count[k]).compactMap { _ in OwnDiskFit(classify(own.twin(in: region, places: &places), at: i, placed: placed).verdict) }
+            }
+            return fits.map { Dictionary(uniqueKeysWithValues: zip(positions, $0)) }
+        }
+        func judge(_ members: [Int], _ twins: [OwnDiskFit], drawn: Int) -> [Bool] {
+            ChanceMatchRule.isBetterThanChance(members.map { OwnDiskFit(verdicts[$0]) }, twins: twins, drawn: drawn * members.count,
+                                               level: falseDiscoveryRate)
+        }
+
+        let few = groups.mapValues { ChanceMatchRule.twinsPerPosition(of: $0.count) }
+        guard let first = twins(of: judged, count: judged.map { few[verdicts[$0].survivingCount]! }, round: 0, from: 0, to: 0.5) else { return nil }
+        /// The further twins of a position, for the groups that need them.
+        var more: [Int: Int] = [:]
+        for (own, members) in groups {
+            let drawn = members.flatMap { first[$0]! }
+            if ChanceMatchRule.needsMoreTwins(members.map { OwnDiskFit(verdicts[$0]) }, twins: drawn, called: judge(members, drawn, drawn: few[own]!)) {
+                more[own] = ChanceMatchRule.mostTwinsPerPosition(of: members.count, level: falseDiscoveryRate) - few[own]!
+            }
+        }
+        let again = judged.filter { more[verdicts[$0].survivingCount] != nil }
+        guard let second = twins(of: again, count: again.map { more[verdicts[$0].survivingCount]! }, round: 1, from: 0.5, to: 1) else { return nil }
+
+        var out = [Bool](repeating: false, count: verdicts.count)
+        for (own, members) in groups {
+            let better = judge(members, members.flatMap { first[$0]! + (second[$0] ?? []) }, drawn: few[own]! + (more[own] ?? 0))
+            for (i, isBetter) in zip(members, better) where verdicts[i].verdict == .indexed && !isBetter { out[i] = true }
+        }
+        return out
+    }
+
+    /// Where a twin's disks may lie.
+    private func region(avoiding matrixSpots: [SIMD2<Double>]) -> TwinRegion {
+        let cut = settings.maximumVectorInvAngstrom
+        return TwinRegion(inner: settings.directBeamRadiusInvAngstrom, outer: cut > 0 ? min(cut, settings.reachInvAngstrom) : settings.reachInvAngstrom,
+                          matrixSpots: matrixSpots, matrixToleranceInvAngstrom: matrixToleranceInvAngstrom,
+                          originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel)
+    }
+
+    /// `body` at 0 ..< `count`, dealt to the workers round-robin, the answers in order; the cancellation is polled before each. nil when the
+    /// run was cancelled.
+    private func onWorkers<Value>(_ count: Int, maximumWorkers: Int?, isCancelled: (@Sendable () -> Bool)?, progress: (@Sendable (Double) -> Void)?,
+                                  _ body: @Sendable (Int) -> Value) -> [Value]? {
+        var out = [Value?](repeating: nil, count: count)
+        guard count > 0 else { return [] }
         let cancellation = PhaseVectorMatcher.CancellationRecord()
-        verdicts.withUnsafeMutableBufferPointer { verdictBuffer in
-            single.withUnsafeMutableBufferPointer { singleBuffer in
-                let slots = Slots(verdicts: verdictBuffer.baseAddress!, single: singleBuffer.baseAddress!)
-                let workers = max(1, min(maximumWorkers ?? ProcessInfo.processInfo.activeProcessorCount, total))
-                let counter = PhaseVectorMatcher.ProgressCounter()
-                let batch = max(1, total / (workers * 100))
-                DispatchQueue.concurrentPerform(iterations: workers) { worker in
-                    var pending = 0
-                    for position in Swift.stride(from: worker, to: total, by: workers) {
-                        if isCancelled?() == true { cancellation.stop(); break }
-                        let out = classify(position)
-                        slots.verdicts[position] = out.verdict
-                        slots.single[position] = out.single
-                        pending += 1
-                        if let progress, pending >= batch { counter.add(pending, of: total, reporting: progress); pending = 0 }
-                    }
-                    if let progress, pending > 0 { counter.add(pending, of: total, reporting: progress) }
+        out.withUnsafeMutableBufferPointer { buffer in
+            let slots = Slots(base: buffer.baseAddress!)
+            let workers = max(1, min(maximumWorkers ?? ProcessInfo.processInfo.activeProcessorCount, count))
+            let counter = PhaseVectorMatcher.ProgressCounter()
+            let batch = max(1, count / (workers * 100))
+            DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                var pending = 0
+                for i in Swift.stride(from: worker, to: count, by: workers) {
+                    if isCancelled?() == true { cancellation.stop(); break }
+                    slots.base[i] = body(i)
+                    pending += 1
+                    if let progress, pending >= batch { counter.add(pending, of: count, reporting: progress); pending = 0 }
                 }
+                if let progress, pending > 0 { counter.add(pending, of: count, reporting: progress) }
             }
         }
         guard !cancellation.hasStopped, isCancelled?() != true else { return nil }
-        return (verdicts, single)
+        return out.map { $0! }
     }
 
-    /// The two result arrays; every index is written by exactly one worker.
-    private struct Slots: @unchecked Sendable {
-        let verdicts: UnsafeMutablePointer<PhaseOrientationVerdict>
-        let single: UnsafeMutablePointer<PhaseOrientationVerdict?>
+    /// The answers of `onWorkers`; every index is written by exactly one worker.
+    private struct Slots<Value>: @unchecked Sendable {
+        let base: UnsafeMutablePointer<Value?>
     }
 }

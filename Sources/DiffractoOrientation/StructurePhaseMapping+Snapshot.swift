@@ -31,7 +31,9 @@ extension StructurePhaseMapping {
         /// (`decodeIfPresent`, a column asked for only when it is there). An older kit ignores what it does not know, so the
         /// version rises whenever ignoring the addition would change an answer of the rebuilt run, and with every change of
         /// what a stored name means. `StructurePhaseMappingSnapshotTests.theStoredFormIsPinned` holds the names, types and order.
-        public static let currentSchemaVersion = 1
+        ///
+        /// 2 (DiffractoKit#301): the setting `falseDiscoveryRate`, and the reason ``NoPhaseReason/noBetterThanChance``.
+        public static let currentSchemaVersion = 2
 
         public var header: Header
         public var columns: [String: Column]
@@ -199,6 +201,10 @@ extension StructurePhaseMapping {
                 reflectionCounts = try container.decode([Int].self, forKey: .reflectionCounts)
                 excitationSlabsInvAngstrom = try container.decode([Double].self, forKey: .excitationSlabsInvAngstrom)
                 settings = try container.decode(StructurePhaseMappingSettings.self, forKey: .settings)
+                if schemaVersion >= 2 {  // Read as "no rule" only where a kit without the rule wrote the run.
+                    _ = try container.nestedContainer(keyedBy: StructurePhaseMappingSettings.CodingKeys.self, forKey: .settings)
+                        .decode(Double.self, forKey: .falseDiscoveryRate)
+                }
                 originX = try container.decode(Float.self, forKey: .originX)
                 originY = try container.decode(Float.self, forKey: .originY)
                 invAngstromPerPixel = try container.decode(Double.self, forKey: .invAngstromPerPixel)
@@ -356,6 +362,9 @@ extension StructurePhaseMapping {
             guard reason != nil || raw == Self.noReason else { throw .malformed("no_phase_reason \(raw)") }
             reasons.append(reason)
         }
+        guard !(header.settings.falseDiscoveryRate >= 1) || !reasons.contains(.noBetterThanChance) else {
+            throw .malformed("a match refused as chance in a run without that rule")
+        }
 
         let template = try read.integers("matrix.template", n), euler = try read.floats("matrix.euler", 3 * n)
         let angle = try read.floats("matrix.in_plane_angle", n), score = try read.floats("matrix.score", n)
@@ -403,7 +412,8 @@ extension StructurePhaseMapping {
         let two = TwoPassClassification(verdicts: try read.verdicts("verdict", n, candidates: phaseCount - 1),
                                         freeSearch: try read.verdicts("free_search", n, candidates: phaseCount - 1),
                                         relationships: relationships, relationAnglesRad: try read.doubles("relation_angle", n),
-                                        neighbourSupported: try read.flags("neighbour_supported", n))
+                                        neighbourSupported: try read.flags("neighbour_supported", n),
+                                        noBetterThanChance: reasons.map { $0 == .noBetterThanChance })
         // What `wasRun` and `noPhaseReasons` say of every run.
         for i in 0..<n where wasRun[i] {
             guard (reasons[i] == nil) == (two.verdicts[i].verdict == .indexed) else {
@@ -432,7 +442,8 @@ extension StructurePhaseMapping {
         }
 
         self.init(map: Self.phaseMap(width: header.width, height: header.height, phaseNames: header.phaseNames,
-                                     verdicts: two.verdicts, removedCounts: residual.removedCounts),
+                                     verdicts: two.verdicts, noBetterThanChance: two.noBetterThanChance,
+                                     removedCounts: residual.removedCounts),
                   wasRun: wasRun, noPhaseReasons: reasons, matrixField: field, regularizedPositionCount: header.regularizedPositionCount,
                   matrixOrientations: field.correctedOrientations(inPlaneCorrectionsRad: residual.inPlaneCorrectionsRad),
                   residual: residual, matrixDistortion: distortion, classification: two,
