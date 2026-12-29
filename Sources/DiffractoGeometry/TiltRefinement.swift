@@ -124,12 +124,15 @@ extension ZoneAxisSolver {
                       detectionMargin: settings.detectionMargin)
         }
         let n = Int((settings.reach / settings.step).rounded())
-        var best = (value: -2.0, tilt: SIMD2<Double>(0, 0))
+        // On an exact zone axis a tilt and its opposite agree to the last digits: the first on the grid stays, whichever way the last digit rounds.
+        // The start stays where no tilt is better than it (intensities of zero say nothing of the tilt).
+        let rounding = 1e-9, unmoved = c(.zero)
+        var best = (value: unmoved, tilt: SIMD2<Double>(0, 0))
         for i in -n...n {
             for k in -n...n where (Double(i * i + k * k)).squareRoot() <= Double(n) {
                 let t = SIMD2(Double(i), Double(k)) * settings.step
                 let v = c(t)
-                if v > best.value { best = (v, t) }
+                if v > best.value + rounding { best = (v, t) }
             }
         }
         for fine in [settings.step / 5, settings.step / 25] {
@@ -138,12 +141,12 @@ extension ZoneAxisSolver {
                 for k in -5...5 {
                     let t = centre + SIMD2(Double(i), Double(k)) * fine
                     let v = c(t)
-                    if v > best.value { best = (v, t) }
+                    if v > best.value + rounding { best = (v, t) }
                 }
             }
         }
         guard let o = try? CrystalOrientation(matrix: Self.tilting(m0, by: best.tilt)) else { return nil }
-        return RefinedOrientation(orientation: o, tilt: best.tilt, agreement: best.value, startAgreement: c(.zero), scale: scale)
+        return RefinedOrientation(orientation: o, tilt: best.tilt, agreement: best.value, startAgreement: unmoved, scale: scale)
     }
 
     /// How far (radians) from `orientation` the agreement stays within `settings.ambiguityMargin` of its own, over the coarse

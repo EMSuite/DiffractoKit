@@ -11,6 +11,7 @@
 //             positions (`ZoneAxisSolver.fit`), its tilt refined on the spot intensities (`ZoneAxisSolver.refineTilt`, S5b) and
 //             its positions fitted again. The best intensity agreement C, times the share of the measured spots the orientation
 //             explains, wins: with the spots of a second grain among them, C alone can prefer an orientation that explains fewer.
+//             Within 1e-4 two are equal and come in a fixed order, so that rounding does not choose.
 //        Look-alikes: a pattern can be its own mirror image where the crystal has no such mirror (the zero layer of a
 //        low-symmetry zone axis). The mirror is a half turn about an in-plane axis, a proper rotation, so the winner turned
 //        about each of the pattern's candidate mirror lines (along and across its innermost spots) is fitted and refined too.
@@ -60,7 +61,8 @@ public struct IndexedOrientation: Sendable, Equatable {
         case lookAlike
     }
 
-    /// The full orientation (py4DSTEM's convention, ``CrystalOrientation``).
+    /// The full orientation (py4DSTEM's convention, ``CrystalOrientation``). Of the descriptions the crystal's Laue group makes equivalent it is the one
+    /// whose beam direction lies nearest [1 2 3] of the crystal frame, so a cubic zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2].
     public let orientation: CrystalOrientation
     /// The measured |q| over the predicted |g| (1 = the calibration is exact).
     public let scale: Double
@@ -83,11 +85,11 @@ public struct IndexedOrientation: Sendable, Equatable {
 
 /// The answer for one pattern.
 public struct PatternOrientationResult: Sendable, Equatable {
-    /// The orientation of the most evidence (`IndexedOrientation.evidence`). With a stretch, of those whose positions gain enough by it. Where
-    /// orientations fit equally, which one is `best` follows from the crystal's axes, not from the pattern: the others are `alternatives`.
+    /// The orientation of the most evidence (`IndexedOrientation.evidence`). Where several have equal evidence (within 1e-4) the first in a fixed
+    /// order, which is a convention: the others are `alternatives` and just as likely. With a stretch, of those whose positions gain enough by it.
     public let best: IndexedOrientation
     /// Orientations more than 1° from `best` and from each other whose evidence is within the margin of the best (`TiltSettings.ambiguityMargin`,
-    /// and `Settings.stretchMargin` for a zone axis under another stretch), or above it with a stretch: the pattern cannot tell them apart.
+    /// and `Settings.stretchMargin` for a zone axis under another stretch), or above it (by at most 1e-4, or more with a stretch): the pattern cannot tell them apart.
     /// Empty when the answer is unique.
     public let alternatives: [IndexedOrientation]
     /// The zone-axis solver's own answer (verdict, ties, refusal) for the same spots, `best`'s stretch taken out of them where it has one.
@@ -112,7 +114,7 @@ public struct PatternOrientation: Sendable {
     public struct Settings: Sendable, Equatable {
         /// Template matches refined (py4DSTEM's `num_matches_return`). Default 5.
         public var templateMatches: Int
-        /// Zone-axis solver candidates refined. Default 5.
+        /// Zone-axis solver candidates refined, and those that score the same as the last of them. Default 5.
         public var solverCandidates: Int
         /// The tilt search of each start (`ZoneAxisSolver.TiltSettings`; its `ambiguityMargin` is the margin here too).
         public var tilt: ZoneAxisSolver.TiltSettings
@@ -216,7 +218,7 @@ public struct PatternOrientation: Sendable {
         }
         // 2. the zone-axis solver
         let solution = solver.solve(q, top: max(settings.solverCandidates, 1))
-        for (n, c) in solution.candidates.prefix(settings.solverCandidates).enumerated() {
+        for (n, c) in ZoneAxisSolver.first(settings.solverCandidates, of: solution.candidates).enumerated() {
             starts.append((c.orientation, c.scale, .solver(n)))
         }
         // 3. each start and its half turn: positions, tilt, positions
@@ -301,34 +303,51 @@ public struct PatternOrientation: Sendable {
         return out
     }
 
-    // MARK: - steps
+    // MARK: - order
 
-    /// The most evidence first. Where two orientations fit equally (the two half turns of a zero layer, a mirror of the pattern) their evidence
-    /// differs by rounding alone, which must not choose the answer: those within 1e-5 (3e-6 is the most seen on P59's patterns) are ordered by
-    /// `setting`, the greatest first. The same orientation from two starts keeps the better fit first.
-    private func ranked(_ candidates: [IndexedOrientation]) -> [IndexedOrientation] {
-        var rest = candidates.enumerated().sorted { a, b in
+    /// Evidence closer than this is equal: the refinement repeats to about 1e-5, and no measured intensity decides less.
+    static let equalEvidence = 1e-4
+
+    /// The most evidence first. Orientations of equal evidence (`equalEvidence`) come in a fixed order, so that rounding, which differs between
+    /// machines, does not choose: the ones that explain more spots first (intensities of zero give every orientation the evidence 0), then by
+    /// `standard`. Such ties are common: a crystal turned half about the beam, its tilt reversed, gives the same zero-order Laue zone spots with
+    /// the same kinematic intensities. The same orientation from several starts stays together, the best first.
+    private func ranked(_ list: [IndexedOrientation]) -> [IndexedOrientation] {
+        var rest = list.enumerated().sorted { a, b in
             a.element.evidence != b.element.evidence ? a.element.evidence > b.element.evidence : a.offset < b.offset
         }.map(\.element)[...]
         var out: [IndexedOrientation] = []
         while let top = rest.first {
-            let equal = rest.prefix { $0.evidence >= top.evidence - 1e-5 }
-            rest = rest.dropFirst(equal.count)
-            out += equal.map { (setting: setting($0.orientation), element: $0) }.enumerated().sorted { a, b in
-                a.element.setting != b.element.setting ? b.element.setting.lexicographicallyPrecedes(a.element.setting) : a.offset < b.offset
-            }.map(\.element.element)
+            var groups: [[IndexedOrientation]] = []
+            while let r = rest.first, r.evidence >= top.evidence - Self.equalEvidence {
+                rest.removeFirst()
+                if let i = groups.firstIndex(where: { solver.angle(between: $0[0].orientation, and: r.orientation, includingHalfTurn: false) <= Double.pi / 180 }) {
+                    groups[i].append(r)
+                } else {
+                    groups.append([r])
+                }
+            }
+            out += groups.map { ($0[0].positions.matched, standard($0[0].orientation).score, $0) }
+                .sorted { ($0.0, $0.1) > ($1.0, $1.1) }.flatMap(\.2)
         }
         return out
     }
 
-    /// An orientation as numbers that its symmetry equivalents share and rounding does not move: of the crystal's equivalent settings the one whose
-    /// beam lies nearest the crystal's z axis, then x, then y, and then whose lab x axis does, in steps of 0.02 (about 1°).
-    private func setting(_ o: CrystalOrientation) -> [Int] {
-        solver.rotations.map { turn in
-            let m = turn * o.matrix, beam = m.columns.2, x = m.columns.0
-            return [beam.z, beam.x, beam.y, x.z, x.x, x.y].map { Int(($0 / 0.02).rounded()) }
-        }.max { $0.lexicographicallyPrecedes($1) } ?? []
+    /// Of the descriptions of one orientation that the crystal's Laue group makes equivalent (a kinematic pattern shows no more), the one whose beam
+    /// direction lies nearest [1 2 3] of the Cartesian crystal frame, so a cubic zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2]; the lab
+    /// x direction decides where several share it. The higher `score` comes first in a tie.
+    /// It is a convention: the pattern does not tell these apart.
+    private func standard(_ orientation: CrystalOrientation) -> (orientation: CrystalOrientation, score: Double) {
+        let beam = simd_normalize(SIMD3(1.0, 2, 3)), across = simd_normalize(SIMD3(3.0, -1.4, 0.6))
+        var best = (orientation, -Double.infinity)
+        for turn in solver.rotations {
+            let m = turn * orientation.matrix, score = 10 * simd_dot(m.columns.2, beam) + simd_dot(m.columns.0, across)
+            if score > best.1, let o = try? CrystalOrientation(matrix: m) { best = (o, score) }
+        }
+        return best
     }
+
+    // MARK: - steps
 
     /// One start and its half turn about the beam, each: positions fitted, tilt refined, positions fitted again (kept when C
     /// does not drop). Both are returned: a start and its half turn can agree equally (a look-alike), and only the
@@ -348,6 +367,7 @@ public struct PatternOrientation: Sendable {
                                                    detectionMargin: settings.tilt.detectionMargin)
                 if c3 >= c { o = again.orientation; sc = again.scale; c = c3 }
             }
+            o = standard(o).orientation
             guard let positions = solver.fit(o, scale: sc, spots: q) else { continue }
             out.append(IndexedOrientation(orientation: o, scale: sc, agreement: c, positions: positions, tiltSpread: .nan,
                                           source: source))

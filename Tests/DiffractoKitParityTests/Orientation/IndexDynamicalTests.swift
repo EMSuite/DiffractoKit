@@ -126,6 +126,21 @@ struct IndexDynamicalTests {
         #expect(k.over5 <= y.over5, "\(k.over5) over 5° off against py4DSTEM's \(y.over5)")
     }
 
+    /// The same pattern with its spots in another order, its intensities in another unit and its lengths off by 1e-10 has the same first answer. Here
+    /// the solver's fifth and sixth candidates can be a mirror pair with one score: both are refined, or rounding chooses which.
+    /// Red with the candidates cut at five: anatase [-1 -1 -1] tilted by 1 degree gave two answers 58.7° apart, neither flagged.
+    @Test(arguments: Dynamical.structures.indices)
+    func theOrderOfTheSpotsChoosesNothing(_ i: Int) throws {
+        let file = Dynamical.file, indexer = try PatternOrientation(structure: Dynamical.structures[i], volts: file.volts)
+        for (n, p) in file.cases.enumerated() where p.phase == i && n % 3 == 2 {
+            let r = try #require(indexer.index(spots: p.positions, intensities: p.intensities))
+            let again = try #require(indexer.index(spots: p.positions.reversed().map { $0 * (1 + 1e-10) }, intensities: p.intensities.reversed().map { 3.7 * $0 }))
+            let off = indexer.solver.angle(between: r.best.orientation, and: again.best.orientation, includingHalfTurn: false) * 180 / .pi
+            #expect(off <= 1, "\(file.phases[i].name) \(n) \(p.zone) tilt \(p.tilt): \(off)° apart")
+            #expect(r.isFlagged() == again.isFlagged())
+        }
+    }
+
     /// Magnesium with the ten strongest spots of a second grain, stretched by 5 %. With the stretch taken out the last pass alone prefers an
     /// orientation that explains 18 of the 30 spots; the zone that needed the stretch explains 20 and stays the answer, not the 6 spots of the
     /// answer without a stretch. One of 903 stretched patterns of two grains (P59's and these) needs that rule.

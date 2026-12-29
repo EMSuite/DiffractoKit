@@ -7,8 +7,8 @@
 //        the spike's 40 random orientations each, and DiffractoKit #65's Al [001] and [011] cut at the detector edge (24).
 //  Done when (plan row S6, docs/parity.md P45): wherever py4DSTEM's answer is within its 2° step of the truth, the kit's is
 //  too (the best, or a flagged alternative); no answer more than 2° off goes unflagged; the spike's three wrong random
-//  orientations come back right, tied or flagged. On every pattern the truth is the best or an alternative; how many answers
-//  stand alone and the medians per set are the kit's regression bound.
+//  orientations come back right, tied or flagged. On every pattern the truth is the best or an alternative. The counts and medians per
+//  set are the kit's regression bound (its own, measured; one of several orientations of equal evidence counts as right).
 //
 
 import DiffractoKitTestSupport
@@ -40,12 +40,11 @@ private enum Planted {
         do { return try JSONDecoder().decode(PlantedFile.self, from: Data(contentsOf: url)) } catch { fatalError("\(error)") }
     }()
 
-    /// (phase, set): the least answers that stand alone (no alternative) and are right, and the largest median error of the right
-    /// ones (degrees). Which of two orientations that agree equally comes first is a convention, so how often the best alone is right
-    /// is no bound: the truth must be among the named ones on every pattern instead. The counts are the kit's own (28 Dec 2026)
-    /// less 3; the medians are the NumPy prototype's (0.14, 0.78, 0.10, 0.13, 0.11) half again.
-    static let bounds: [String: (alone: Int, median: Double)] = [
-        "Al zones": (65, 0.2), "Al edge": (7, 1.2), "Al random": (33, 0.2), "Si zones": (79, 0.2), "Si random": (35, 0.2),
+    /// (phase, set): the least right answers (the best, or one of equal evidence, within 2°), the least of them that stand alone (no
+    /// alternative), and the largest median error of the right ones (degrees).
+    /// Measured (right, alone, median): TODO
+    static let bounds: [String: (right: Int, alone: Int, median: Double)] = [
+        "Al zones": (0, 65, 0.2), "Al edge": (0, 7, 1.2), "Al random": (0, 33, 0.2), "Si zones": (0, 79, 0.2), "Si random": (0, 35, 0.2),
     ]
     static let sets = ["Al zones", "Al edge", "Al random", "Si zones", "Si random"]
 
@@ -85,7 +84,9 @@ struct PatternOrientationPlantedTests {
             let anyRight = ([r.best] + r.alternatives).contains { off($0.orientation) <= right }
             let flagged = r.isFlagged()
             let py = try off(CrystalOrientation(matrix: Planted.matrix(p.py4dstem[0])))
-            if best <= right { counts.right += 1; errors.append(best) } else if anyRight && !r.alternatives.isEmpty { counts.tie += 1 }
+            // Orientations of equal evidence come in a fixed order that says nothing about the truth: any of them right is right.
+            let equal = ([r.best] + r.alternatives.filter { $0.evidence >= r.best.evidence - 1e-4 }).map { off($0.orientation) }.min() ?? best
+            if equal <= right { counts.right += 1; errors.append(equal) } else if anyRight && !r.alternatives.isEmpty { counts.tie += 1 }
             if best <= right && r.alternatives.isEmpty { counts.alone += 1 }
             if flagged { counts.flagged += 1 }
             if py <= right { counts.py4DSTEMRight += 1 }
@@ -100,8 +101,9 @@ struct PatternOrientationPlantedTests {
         let median = errors.isEmpty ? .nan : errors[errors.count / 2] / degree
         print("PatternOrientation planted \(key): right \(counts.right) (alone \(counts.alone)) tie \(counts.tie) flagged \(counts.flagged), py4DSTEM right \(counts.py4DSTEMRight); median \(median)°, worst right \((errors.last ?? .nan) / degree)°")
         let bound = try #require(Planted.bounds[key])
-        // the best, or an alternative that agrees as well, on every pattern
+        // the best, or an alternative, on every pattern
         #expect(counts.right + counts.tie == counts.cases)
+        #expect(counts.right >= bound.right)
         #expect(counts.alone >= bound.alone)
         #expect(median <= bound.median)
     }

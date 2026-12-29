@@ -89,7 +89,9 @@ struct IndexMatrixTests {
             let anyRight = ([r.best] + r.alternatives).contains { off($0.orientation) <= right }
             let flagged = r.isFlagged()
             let py = try off(CrystalOrientation(matrix: IndexMatrix.matrix(p.py4dstem[0])))
-            if best <= right { counts.right += 1; errors.append(best) }
+            // Orientations of equal evidence come in a fixed order that says nothing about the truth: any of them right is right.
+            let equal = ([r.best] + r.alternatives.filter { $0.evidence >= r.best.evidence - 1e-4 }).map { off($0.orientation) }.min() ?? best
+            if equal <= right { counts.right += 1; errors.append(equal) }
             if anyRight { counts.named += 1 }
             if best <= right && !flagged { counts.alone += 1 }
             if flagged { counts.flagged += 1 }
