@@ -189,6 +189,8 @@ No fixture is copied from the test data of pymatgen, orix or py4DSTEM.
 | `DiffractoCoreTests/Fixtures/vesta-bond-pins.json` | 20.3 KB | `tools/pins/vesta-bonds/pins.py` |  |
 | `DiffractoCoreTests/Fixtures/ws2_2H.cif` | 568 B | `tools/pins/cells/pins.py`, `tools/pins/structure-factors/pins.py` | mac4DSTEM tests: from mac4DSTEM 7448401b (GPL-3.0, same author), named in its first comment line |
 | `DiffractoGeometryTests/Fixtures/double-diffraction-pins.json` | 49.7 KB | `tools/pins/double-diffraction/pins.py` | the rule recorded on py4DSTEM f050d207 spot patterns (no package computes it) |
+| `DiffractoGeometryTests/Fixtures/double-diffraction-stacks.json` | 38.2 KB | `tools/pins/double-diffraction/stacks.py` | abTEM 1.0.10 multislice of two-crystal stacks |
+| `DiffractoGeometryTests/Fixtures/two-beam-thickness-materials.json` | 82.3 KB | `tools/pins/two-beam-thickness/materials.py` | abTEM 1.0.10 potential slices, simulated CBED discs |
 | `DiffractoGeometryTests/Fixtures/indexing-display-pins.json` | 2.3 KB | `tools/pins/ring-display/indexing-display-pins.py` |  |
 | `DiffractoGeometryTests/Fixtures/orix-stereographic-pins.json` | 216.9 KB | `tools/pins/orix/stereographic-pins.py` |  |
 | `DiffractoGeometryTests/Fixtures/tilt-planner-planted.json` | 685.7 KB | `tools/pins/tilt-planner/planted.py` | planted truth (no package exposes holder tilts) |
@@ -198,7 +200,8 @@ No fixture is copied from the test data of pymatgen, orix or py4DSTEM.
 | `DiffractoGeometryTests/Fixtures/ring-overlay-pins.json` | 4.5 KB | `tools/pins/ring-display/ring-overlay-pins.py` |  |
 | `DiffractoGeometryTests/Fixtures/scipy-ellipse-sweep-pins.json` | 8.2 KB | `tools/pins/ellipse/sweep.py` |  |
 | `DiffractoOrientationTests/Fixtures/acom-matcher-pins.json` | 526.1 KB | `tools/pins/acom-matcher/pins.py` |  |
-| `DiffractoOrientationTests/Fixtures/index-matrix-planted.json` | 956.6 KB | `tools/pins/index-matrix/planted.py` |  |
+| `DiffractoOrientationTests/Fixtures/index-dynamical-planted.json` | 625.3 KB | `tools/pins/index-dynamical/planted.py` | py4DSTEM f050d207 Bloch waves, its orientation and phase matches |
+| `DiffractoOrientationTests/Fixtures/index-matrix-planted.json` | 943.6 KB | `tools/pins/index-matrix/planted.py` |  |
 | `DiffractoOrientationTests/Fixtures/index-real-nanowire.json` | 93.3 KB | `tools/pins/index-real/nanowire.py` | *third party*: spots derived from Zenodo 14113591 (CC BY 4.0) |
 | `DiffractoOrientationTests/Fixtures/orix-sem/` (718 files: 14 bundles under `references/m3/` and `references/m5/`, 5 inputs under `fixtures/`) | 12.0 MB | Electron Microscopy Studio's `tools/parity/sem/emit.py` (moved by DiffractoKit#179 and #180 with equal SHA-256; the bundles whose tests need the app's readers stay with the app) | orix 0.15.0's and DefDAP 1.3.1's numbers; `ipf-sdss-ferrite-austenite`, `ipf-nickel-ebsd-large` and the inputs hold Euler angles of public EBSD maps (orix-data's Ti and sdss maps, kikuchipy's nickel; CC BY 4.0, *third party*) |
 | `DiffractoOrientationTests/Fixtures/orix-direction-pins.json` | 1.5 MB | `tools/pins/orix/direction-pins.py` |  |

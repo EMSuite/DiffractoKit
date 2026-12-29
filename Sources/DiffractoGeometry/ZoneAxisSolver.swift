@@ -116,8 +116,8 @@ public struct ZoneAxisSolution: Sendable, Equatable {
         case refused(ZoneAxisRefusal)
     }
     public let verdict: Verdict
-    /// The distinct orientations found, best first (at most the `top` asked for); may be non-empty when refused for a low
-    /// agreement.
+    /// The distinct orientations found, best first: the `top` asked for, every tied one, and those that score the same as the last of them (a mirror
+    /// pair is not cut in half, where rounding would choose which of the two is returned); may be non-empty when refused for a low agreement.
     public let candidates: [ZoneAxisCandidate]
     /// The best candidate when solved, nil otherwise.
     public var solved: ZoneAxisCandidate? {
@@ -198,15 +198,17 @@ public struct ZoneAxisSolver: Sendable {
     public let settings: Settings
     /// λ, Å.
     public let wavelength: Double
+    /// The structure's reflections, as `SpotPatternSimulator` lists them.
+    package let simulator: SpotPatternSimulator
 
     let hkl: [MillerIndex]
     let g: [SIMD3<Double>]
     let gLength: [Double]
     let intensity: [Double]
     /// One member of each orbit under the proper rotations (the lexicographically largest hkl).
-    private let canonical: [Bool]
+    let canonical: [Bool]
     /// The crystal's proper rotations in its Cartesian frame.
-    let rotations: [simd_double3x3]
+    package let rotations: [simd_double3x3]
 
     /// The solver for `structure` at `volts` (200 kV is 200_000), with the reflections up to `kMax` Å⁻¹ (they must reach
     /// past the longest measured spot).
@@ -221,6 +223,7 @@ public struct ZoneAxisSolver: Sendable {
         self.volts = volts
         self.settings = settings
         self.wavelength = lambda
+        self.simulator = simulator
         let r = simulator.reflections.map(\.structureFactor)
         let hkls = r.map(\.hkl)
         hkl = hkls
@@ -246,14 +249,14 @@ public struct ZoneAxisSolver: Sendable {
         }
     }
 
-    /// The orientations that explain `spots` (Å⁻¹ in the pattern plane, direct beam removed, any order), best first, at most
-    /// `top`. `clicked`: the spots are a subset a person picked (all in the zero layer), so a predicted spot without a
+    /// The orientations that explain `spots` (Å⁻¹ in the pattern plane, direct beam removed, any order), best first, `top` of them
+    /// and those that score the same as the last (`ZoneAxisSolution.candidates`). `clicked`: the spots are a subset a person picked (all in the zero layer), so a predicted spot without a
     /// measured one does not count against an orientation.
     public func solve(_ spots: [SIMD2<Double>], clicked: Bool = false, top: Int = 5) -> ZoneAxisSolution {
         let q = spots.filter { $0.x.isFinite && $0.y.isFinite && simd_length($0) > 0 }
         guard q.count >= 2 else { return ZoneAxisSolution(verdict: .refused(.tooFewSpots(q.count)), candidates: []) }
         let qn = q.map { simd_length($0) }
-        let order = q.indices.sorted { qn[$0] < qn[$1] }
+        let order = Self.shortestFirst(q)
         var seeds: [Int] = []
         for i in order {
             let u = q[i] / qn[i]
@@ -310,11 +313,24 @@ public struct ZoneAxisSolver: Sendable {
             return ZoneAxisSolution(verdict: .refused(.noCandidate), candidates: [])
         }
         if best < settings.minimumAgreement {
-            return ZoneAxisSolution(verdict: .refused(.lowAgreement(best)), candidates: Array(out.prefix(max(top, 1))))
+            return ZoneAxisSolution(verdict: .refused(.lowAgreement(best)), candidates: Self.first(max(top, 1), of: out))
         }
         let tied = out.prefix { $0.agreement >= best - settings.tieMargin }.count
-        let shown = Array(out.prefix(max(top, tied, 1)))
-        return ZoneAxisSolution(verdict: tied > 1 ? .tie(count: tied) : .solved, candidates: shown)
+        return ZoneAxisSolution(verdict: tied > 1 ? .tie(count: tied) : .solved, candidates: Self.first(max(top, tied, 1), of: out))
+    }
+
+    /// The indices of `spots`, the shortest first. In a pattern as exact as a simulated one many are equally long, and rounding must not choose which come
+    /// first: a millionth of the spot's place along one fixed direction orders those. (It fails only where that direction is itself a mirror line of the pattern.)
+    package static func shortestFirst(_ spots: [SIMD2<Double>]) -> [Int] {
+        let key = spots.map { simd_length($0) + 1e-6 * simd_dot($0, SIMD2(0.83, 0.557)) }
+        return spots.indices.sorted { key[$0] < key[$1] }
+    }
+
+    /// The first `count` of `candidates` (best first) and those after them that score the same as the last (to 1e-6, as they are sorted).
+    package static func first(_ count: Int, of candidates: [ZoneAxisCandidate]) -> [ZoneAxisCandidate] {
+        guard count > 0, count < candidates.count else { return count > 0 ? candidates : [] }
+        let last = candidates[count - 1].agreement
+        return Array(candidates.prefix(count) + candidates.dropFirst(count).prefix { $0.agreement >= last - 1e-6 })
     }
 
     /// `orientation` at `scale` with its in-plane turn and scale fitted to `spots` (Å⁻¹, as `solve` takes them): the scoring
