@@ -122,7 +122,9 @@ import DiffractoOrientation
     /// The second pass runs on worker threads and moves no number (#224): on one worker, on two and on the default count the
     /// result is the same to the bit, and each verdict is the one `classifyAgainstVariants` gives that position alone, called
     /// here one position after another. That the pass uses a second thread is seen from its cancellation poll: the first
-    /// thread to poll once the pass has begun waits there for another one.
+    /// thread to poll once the pass has begun waits there for another one. That run has the highest priority: the workers take the
+    /// priority of the thread that asks for them, and at the tests' own the other tests can keep every core of a small Mac busy
+    /// for longer than the wait (GitHub's three cores, DiffractoKit#324).
     /// Mutations: the pass run as a plain loop (no second thread comes); a worker's stride starting at 0 (positions left at
     /// their empty verdict).
     @Test func theSecondPassRunsOnWorkersAndMovesNoNumber() throws {
@@ -131,7 +133,7 @@ import DiffractoOrientation
         let residual = MatrixResidualScan(scan: scan, removedCounts: [Int](repeating: 8, count: scan.count),
                                           inPlaneCorrectionsRad: [Double](repeating: 0, count: scan.count))
         let settings = PhaseOrientationSearchSettings(reachInvAngstrom: Learning.reach)
-        func run(workers: Int?, isCancelled: (@Sendable () -> Bool)? = nil, progress: (@Sendable (Double) -> Void)? = nil) -> TwoPassClassification? {
+        @Sendable func run(workers: Int?, isCancelled: (@Sendable () -> Bool)? = nil, progress: (@Sendable (Double) -> Void)? = nil) -> TwoPassClassification? {
             PhaseVectorMatcher.classifyInTwoPasses(
                 residual: residual, matrixOrientations: [simd_double3x3?](repeating: s.matrixOrientation, count: scan.count),
                 phases: [TwoPassPhase(candidate: s.candidate, symmetry: s.precipitateSymmetry)],
@@ -153,7 +155,7 @@ import DiffractoOrientation
             #expect(one.verdicts[i] == alone, "position \(i)")
         }
         let meeting = SecondPassMeeting()
-        let onTwo = run(workers: 2, isCancelled: { meeting.poll(); return false }, progress: { if $0 >= 0.85 { meeting.begin() } })
+        let onTwo = UrgentRun { run(workers: 2, isCancelled: { meeting.poll(); return false }, progress: { if $0 >= 0.85 { meeting.begin() } }) }.value
         let two = try #require(onTwo)
         #expect(meeting.threadCount >= 2, "the second pass polled from \(meeting.threadCount) thread(s)")
         let onAll = run(workers: nil)
@@ -238,6 +240,26 @@ private final class SecondPassMeeting: @unchecked Sendable {
         while threads.count < 2, !gaveUp { if !condition.wait(until: deadline) { gaveUp = true } }
     }
     var threadCount: Int { condition.lock(); defer { condition.unlock() }; return threads.count }
+}
+
+/// A computation on a thread of its own with the highest priority; `value` waits for it.
+private final class UrgentRun<Value: Sendable>: @unchecked Sendable {
+    private let done = DispatchSemaphore(value: 0)
+    private var result: Value?
+    init(_ body: @escaping @Sendable () -> Value) {
+        let thread = Thread { [self] in
+            result = body()
+            done.signal()
+        }
+        thread.qualityOfService = .userInteractive
+        thread.start()
+    }
+    /// To be read once.
+    var value: Value {
+        done.wait()
+        guard let result else { preconditionFailure("the run signals after its result") }
+        return result
+    }
 }
 
 /// Says stop after a number of polls made once the second pass has begun, and keeps the last progress it was told.

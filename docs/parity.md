@@ -57,6 +57,11 @@ and are counted apart.
 
 ## The pins and references behind the rows
 
+The counts in the rows are of whole sets. On a pull request into another branch than `main`, such as `integration`, six tests of P59, P62,
+P65 and P66 read a part of theirs (`PlantedSets`), because the whole ones keep all three cores of GitHub's Mac busy for minutes. Each part
+fails with the fault that its test guards, but a smaller fault can show only in the whole sets. Those are read on a pull request into
+`main`, after a merge to `main`, on a tag, in a run started by hand and with `DIFFRACTOKIT_WHOLE_SETS=1`; no automatic run reads them for `integration` itself.
+
 | Id | What | Generator and fixture | Test | Tolerance |
 |---|---|---|---|---|
 | P1 | pymatgen `Lattice` (`vesta=True`) for the 7 crystal systems: matrix, metric, volume, reciprocal rows, d and \|g\| for every hkl in -3...3 but 000 | `tools/pins/cells/pins.py` -> `Tests/DiffractoCoreTests/Fixtures/pymatgen-cells-pins.json` | `PinsTests.testCellsAgreeWithPymatgen` | rtol 1e-7 (was 1e-12) with 1e-12 of scale for exact zeros in the matrix, metric and reciprocal; volume, d, \|g\| rtol 1e-7 |
