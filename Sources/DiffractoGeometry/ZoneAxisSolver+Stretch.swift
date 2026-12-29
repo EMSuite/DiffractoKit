@@ -92,7 +92,7 @@ extension ZoneAxisSolver {
         let limit = min(limit, Self.largestStretch)
         let qn = q.map { simd_length($0) }
         var seeds: [Int] = []
-        for i in q.indices.sorted(by: { qn[$0] < qn[$1] }) where seeds.count < Self.stretchSeeds {
+        for i in Self.shortestFirst(q) where seeds.count < Self.stretchSeeds {
             let u = q[i] / qn[i]
             if seeds.allSatisfy({ abs(u.x * q[$0].y - u.y * q[$0].x) / qn[$0] > 0.1 }) { seeds.append(i) }
         }

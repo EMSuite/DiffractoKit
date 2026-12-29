@@ -9,7 +9,7 @@
 //  Done when (the rule of PatternOrientationPlantedTests, docs/parity.md P45): wherever py4DSTEM's answer is within its 2°
 //  step of the truth, the kit's is too (the best, or a flagged alternative); no answer more than 2° off goes unflagged; and
 //  the truth is the best or an alternative on every pattern. How often it is the best is no measure: where it is an
-//  alternative the two agreements are equal but for rounding (the largest gap is 3e-6), and a convention orders them.
+//  alternative the two agree but for rounding (the largest gap is 3e-6), and a convention orders them.
 //  The same patterns stretched by a known 3.5 and 7 % (docs/parity.md P62) come back through `index(…, stretchLimit:)`.
 //
 

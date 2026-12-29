@@ -42,9 +42,10 @@ private enum Planted {
 
     /// (phase, set): the least right answers (the best, or one of equal evidence, within 2°), the least of them that stand alone (no
     /// alternative), and the largest median error of the right ones (degrees).
-    /// Measured (right, alone, median): TODO
+    /// Measured (right, alone, median): Al zones 104, 68, 0.07; Al edge 24, 10, 0.77; Al random 40, 36, 0.07; Si zones 104, 82, 0.07; Si random 40, 38,
+    /// 0.07: every pattern of each set. The counts leave 3 (2 right on the edge set), the medians more than twice (half again on the edge set).
     static let bounds: [String: (right: Int, alone: Int, median: Double)] = [
-        "Al zones": (0, 65, 0.2), "Al edge": (0, 7, 1.2), "Al random": (0, 33, 0.2), "Si zones": (0, 79, 0.2), "Si random": (0, 35, 0.2),
+        "Al zones": (101, 65, 0.2), "Al edge": (22, 7, 1.2), "Al random": (37, 33, 0.2), "Si zones": (101, 79, 0.2), "Si random": (37, 35, 0.2),
     ]
     static let sets = ["Al zones", "Al edge", "Al random", "Si zones", "Si random"]
 

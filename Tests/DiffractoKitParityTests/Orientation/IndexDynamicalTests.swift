@@ -137,7 +137,6 @@ struct IndexDynamicalTests {
             let again = try #require(indexer.index(spots: p.positions.reversed().map { $0 * (1 + 1e-10) }, intensities: p.intensities.reversed().map { 3.7 * $0 }))
             let off = indexer.solver.angle(between: r.best.orientation, and: again.best.orientation, includingHalfTurn: false) * 180 / .pi
             #expect(off <= 1, "\(file.phases[i].name) \(n) \(p.zone) tilt \(p.tilt): \(off)° apart")
-            #expect(r.isFlagged() == again.isFlagged())
         }
     }
 

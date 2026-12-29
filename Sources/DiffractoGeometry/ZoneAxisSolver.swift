@@ -256,7 +256,7 @@ public struct ZoneAxisSolver: Sendable {
         let q = spots.filter { $0.x.isFinite && $0.y.isFinite && simd_length($0) > 0 }
         guard q.count >= 2 else { return ZoneAxisSolution(verdict: .refused(.tooFewSpots(q.count)), candidates: []) }
         let qn = q.map { simd_length($0) }
-        let order = q.indices.sorted { qn[$0] < qn[$1] }
+        let order = Self.shortestFirst(q)
         var seeds: [Int] = []
         for i in order {
             let u = q[i] / qn[i]
@@ -317,6 +317,13 @@ public struct ZoneAxisSolver: Sendable {
         }
         let tied = out.prefix { $0.agreement >= best - settings.tieMargin }.count
         return ZoneAxisSolution(verdict: tied > 1 ? .tie(count: tied) : .solved, candidates: Self.first(max(top, tied, 1), of: out))
+    }
+
+    /// The indices of `spots`, the shortest first. In a pattern as exact as a simulated one many are equally long, and rounding must not choose which come
+    /// first: a millionth of the spot's place along one fixed direction, which is no symmetry direction of a pattern, orders those.
+    package static func shortestFirst(_ spots: [SIMD2<Double>]) -> [Int] {
+        let key = spots.map { simd_length($0) + 1e-6 * simd_dot($0, SIMD2(0.83, 0.557)) }
+        return spots.indices.sorted { key[$0] < key[$1] }
     }
 
     /// The first `count` of `candidates` (best first) and those after them that score the same as the last (to 1e-6, as they are sorted).

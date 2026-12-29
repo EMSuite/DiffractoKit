@@ -90,7 +90,7 @@ public struct PatternOrientationResult: Sendable, Equatable {
     public let best: IndexedOrientation
     /// Orientations more than 1° from `best` and from each other whose evidence is within the margin of the best (`TiltSettings.ambiguityMargin`,
     /// and `Settings.stretchMargin` for a zone axis under another stretch), or above it (by at most 1e-4, or more with a stretch): the pattern cannot tell them apart.
-    /// Empty when the answer is unique.
+    /// Empty where nothing else fits as well.
     public let alternatives: [IndexedOrientation]
     /// The zone-axis solver's own answer (verdict, ties, refusal) for the same spots, `best`'s stretch taken out of them where it has one.
     public let solution: ZoneAxisSolution
@@ -327,50 +327,68 @@ public struct PatternOrientation: Sendable {
                     groups.append([r])
                 }
             }
-            out += groups.map { ($0[0].positions.matched, standard($0[0].orientation).score, $0) }
-                .sorted { ($0.0, $0.1) > ($1.0, $1.1) }.flatMap(\.2)
+            // Within a group too: two tilts less than 1° apart can agree to the last digits.
+            let ordered = groups.map { group in
+                let same = group.prefix { $0.evidence >= group[0].evidence - 1e-9 }.map { (score: standard($0.orientation).score, element: $0) }
+                    .sorted { $0.score > $1.score }
+                return (matched: group[0].positions.matched, score: same[0].score, group: same.map(\.element) + group.dropFirst(same.count))
+            }
+            out += ordered.sorted { ($0.matched, $0.score) > ($1.matched, $1.score) }.flatMap(\.group)
         }
         return out
     }
 
     /// Of the descriptions of one orientation that the crystal's Laue group makes equivalent (a kinematic pattern shows no more), the one whose beam
-    /// direction lies nearest [1 2 3] of the Cartesian crystal frame, so a cubic zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2]; the lab
-    /// x direction decides where several share it. The higher `score` comes first in a tie.
+    /// direction lies nearest [1 2 3] of the Cartesian crystal frame, so a cubic zone axis reads [0 0 1], [0 1 1], [1 1 1] or [1 1 2]; only where
+    /// several share that beam (within 1e-6) the lab x direction decides. The higher `score` comes first in a tie.
     /// It is a convention: the pattern does not tell these apart.
     private func standard(_ orientation: CrystalOrientation) -> (orientation: CrystalOrientation, score: Double) {
         let beam = simd_normalize(SIMD3(1.0, 2, 3)), across = simd_normalize(SIMD3(3.0, -1.4, 0.6))
-        var best = (orientation, -Double.infinity)
-        for turn in solver.rotations {
-            let m = turn * orientation.matrix, score = 10 * simd_dot(m.columns.2, beam) + simd_dot(m.columns.0, across)
-            if score > best.1, let o = try? CrystalOrientation(matrix: m) { best = (o, score) }
+        let all = solver.rotations.map { turn in
+            let m = turn * orientation.matrix
+            return (matrix: m, beam: simd_dot(m.columns.2, beam), across: simd_dot(m.columns.0, across))
         }
-        return best
+        // Equal within 1e-6: on an exact zone axis the beams of several descriptions differ by rounding alone.
+        let nearest = all.map(\.beam).max() ?? 0
+        guard let best = all.filter({ $0.beam >= nearest - 1e-6 }).max(by: { $0.across < $1.across }),
+              let o = try? CrystalOrientation(matrix: best.matrix) else { return (orientation, 0) }
+        return (o, 10 * best.beam + best.across)
     }
 
     // MARK: - steps
 
     /// One start and its half turn about the beam, each: positions fitted, tilt refined, positions fitted again (kept when C
     /// does not drop). Both are returned: a start and its half turn can agree equally (a look-alike), and only the
-    /// alternatives can show that.
+    /// alternatives can show that. So is the opposite tilt where it agrees equally, as on the pattern of an exact zone axis, whose opposite
+    /// spots are equally strong: the refinement keeps one of the two.
     private func refine(_ start: CrystalOrientation, scale: Double, source: IndexedOrientation.Source,
                         q: [SIMD2<Double>], intensity: [Double]) -> [IndexedOrientation] {
+        func agreement(_ o: CrystalOrientation, _ scale: Double) -> Double {
+            solver.intensityAgreement(of: o, scale: scale, spots: q, intensities: intensity,
+                                      intensityPower: settings.tilt.intensityPower, detectionMargin: settings.tilt.detectionMargin)
+        }
         var out: [IndexedOrientation] = []
         for s in [start, start.rotatedInPlane(by: .pi)] {
             let fitted = solver.fit(s, scale: scale, spots: q)
             let o1 = fitted?.orientation ?? s, s1 = fitted?.scale ?? scale
             guard let tilted = solver.refineTilt(o1, scale: s1, spots: q, intensities: intensity, settings: settings.tilt)
             else { continue }
-            var o = tilted.orientation, sc = s1, c = tilted.agreement
-            if let again = solver.fit(tilted.orientation, scale: s1, spots: q) {
-                let c3 = solver.intensityAgreement(of: again.orientation, scale: again.scale, spots: q, intensities: intensity,
-                                                   intensityPower: settings.tilt.intensityPower,
-                                                   detectionMargin: settings.tilt.detectionMargin)
-                if c3 >= c { o = again.orientation; sc = again.scale; c = c3 }
+            var tilts = [(orientation: tilted.orientation, agreement: tilted.agreement)]
+            if simd_length(tilted.tilt) > 0, let opposite = try? CrystalOrientation(matrix: ZoneAxisSolver.tilting(o1.matrix, by: -tilted.tilt)) {
+                let c = agreement(opposite, s1)
+                if c >= tilted.agreement - Self.equalEvidence { tilts.append((opposite, c)) }
             }
-            o = standard(o).orientation
-            guard let positions = solver.fit(o, scale: sc, spots: q) else { continue }
-            out.append(IndexedOrientation(orientation: o, scale: sc, agreement: c, positions: positions, tiltSpread: .nan,
-                                          source: source))
+            for tilt in tilts {
+                var o = tilt.orientation, sc = s1, c = tilt.agreement
+                if let again = solver.fit(o, scale: s1, spots: q) {
+                    let c3 = agreement(again.orientation, again.scale)
+                    if c3 >= c { o = again.orientation; sc = again.scale; c = c3 }
+                }
+                o = standard(o).orientation
+                guard let positions = solver.fit(o, scale: sc, spots: q) else { continue }
+                out.append(IndexedOrientation(orientation: o, scale: sc, agreement: c, positions: positions, tiltSpread: .nan,
+                                              source: source))
+            }
         }
         return out
     }
@@ -387,7 +405,7 @@ public struct PatternOrientation: Sendable {
     /// The winner turned half about each candidate mirror line of the pattern (along and across its 8 innermost spots), kept
     /// where the positions still fit within `lookAlikeMargin` of the winner's F_β.
     private func lookAlikeStarts(of winner: IndexedOrientation, q: [SIMD2<Double>]) -> [ZoneAxisCandidate] {
-        let order = q.indices.sorted { simd_length(q[$0]) < simd_length(q[$1]) }.prefix(8)
+        let order = ZoneAxisSolver.shortestFirst(q).prefix(8)
         var lines: [Double] = []
         let halfDegree = 0.5 * Double.pi / 180
         for i in order {
