@@ -320,7 +320,7 @@ extension PhaseVectorMatcher {
                                                            explainedBy: matrixCandidate.reflections,
                                                            toleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
                                                            excitationSlabInvAngstrom: matrixRemovalSlabInvAngstrom,
-                                                           chosen: chosen) else { return nil }
+                                                           chosen: chosen, maximumWorkers: maximumWorkers) else { return nil }
         if isCancelled?() == true { return nil }
         progress?(0.7)
         // 3. the removal, on the disk positions without the detector's distortion when that is asked for.
@@ -336,9 +336,11 @@ extension PhaseVectorMatcher {
         guard let residual = removingMatrixSpots(scan: used, field: regular.field, reflections: matrixCandidate.reflections,
                                                  originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
                                                  toleranceInvAngstrom: settings.matrixToleranceInvAngstrom,
+                                                 excitationSlabInvAngstrom: matrixRemovalSlabInvAngstrom,
                                                  directBeamRadiusInvAngstrom: beam, maximumVectorInvAngstrom: cut,
                                                  neighbouringGrains: MatrixNeighbourhood(radius: settings.neighbourhoodRadius,
-                                                                                         symmetry: matrixSymmetry)) else { return nil }
+                                                                                         symmetry: matrixSymmetry),
+                                                 maximumWorkers: maximumWorkers) else { return nil }
         if isCancelled?() == true { return nil }
         progress?(0.75)
         // 4. the two passes on the whole pattern.
