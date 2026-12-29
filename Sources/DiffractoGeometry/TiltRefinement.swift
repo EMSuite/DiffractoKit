@@ -24,15 +24,16 @@
 //  recorded. The frame is not known here, but it is convex and holds every measured spot and the direct beam, so it holds their
 //  convex hull; beyond that nothing is known. Counting up to the |q| of the longest spot, as up to 0.30.0, goes too far: with a
 //  square frame, or the beam off its centre, that circle reaches past the edge, and the spots missing there tilt the answer (P66).
-//  Second, its intensity, relative to the strongest predicted one, is at least `detectionMargin` times the weakest measured
+//  Second, its intensity, relative to the strongest predicted one there, is at least `detectionMargin` times the weakest measured
 //  spot relative to the strongest measured one. At a low power the many weak predictions below the pattern's own detection limit
 //  would otherwise outweigh the strong ones. The margin, 16, is this kit's choice, the middle of 4 to 64: each of 4, 16 and 64
 //  holds the kinematic planted set of P45, as 0 does. On dynamical patterns (P65) it puts more answers within 2° than counting
 //  every prediction on the recorded area (380 of 478 against 371) and leaves fewer wrong ones without a flag (19 against 28);
 //  more answers are flagged (319 against 300).
-//  Known limits: a strong spot missing on the frame but outside the hull says nothing; and where the measured intensities span
-//  less than the margin, no missing spot counts at all, and the tilt rests on the measured spots alone. Weak patterns are like
-//  that: 37 of the 50 recorded nanowire patterns of P60.
+//  Known limits: a strong spot missing on the frame but outside the hull says nothing, so spots in a single row fit every zone
+//  axis that holds the row. What a beam stop's arm or a gap of the detector hides inside the hull still counts as missing.
+//  Where the measured intensities span less than the margin, no missing spot counts at all, and the tilt rests on the measured
+//  spots alone. Weak patterns are like that: 37 of the 50 recorded nanowire patterns of P60.
 //
 //  Search: the tilt t = (t_x, t_y) about lab x and y (the crystal turned by |t| about the in-plane axis t / |t|,
 //  `CrystalOrientation.tilted`'s frame) on a grid of `step` out to `reach`, then two grids of step/5 and step/25 (11 x 11)
@@ -79,7 +80,7 @@ extension ZoneAxisSolver {
         public var step: Double
         /// p of a = I^p and b = (|F|² e^(−s²/2σ²))^p. Default 0.25 (py4DSTEM's `power_intensity`); 0.5 compares amplitudes.
         public var intensityPower: Double
-        /// A predicted spot without a measured one counts only when its intensity, relative to the strongest predicted, is at
+        /// A predicted spot without a measured one counts only when its intensity, relative to the strongest predicted there, is at
         /// least this many times the weakest measured spot's, relative to the strongest measured. Default 16; 0 counts every one
         /// inside the convex hull of the measured spots and the direct beam (outside it none counts).
         /// Measured intensities that span less than this give a missing spot no weight.
@@ -262,7 +263,7 @@ extension ZoneAxisSolver {
 /// What the camera surely recorded: the convex hull of the measured spots and the direct beam, a thousandth of the longest spot wider (half a pixel
 /// of a frame of 1000), so that a spot in line with two measured ones is inside.
 struct RecordedArea {
-    /// Counterclockwise: a point and the unit normal to the left of the edge that starts there.
+    /// A point of each bounding line and the unit normal that points into the area.
     private var edges: [(point: SIMD2<Double>, inward: SIMD2<Double>)] = []
     private let margin: Double
 
@@ -283,6 +284,16 @@ struct RecordedArea {
                 let along = simd_normalize(b - a)
                 edges.append((a, SIMD2(-along.y, along.x)))
             }
+        }
+        // Spots in one row give two edges along the row and none across it: the lines through the two points furthest apart close its ends. No point
+        // of the hull lies beyond them.
+        var ends = (a: SIMD2<Double>.zero, b: SIMD2<Double>.zero, distance: 0.0)
+        for (i, a) in sorted.enumerated() {
+            for b in sorted[(i + 1)...] where simd_distance(a, b) > ends.distance { ends = (a, b, simd_distance(a, b)) }
+        }
+        if ends.distance > 0 {
+            let along = (ends.b - ends.a) / ends.distance
+            edges += [(ends.a, along), (ends.b, -along)]
         }
     }
 

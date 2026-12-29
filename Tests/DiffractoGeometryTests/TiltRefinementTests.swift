@@ -108,6 +108,20 @@ import DiffractoScattering
         #expect(lowest < 0.99, "one spot inside left out: \(lowest)")
     }
 
+    /// Aluminium's row of 111 spots recorded on one side of the beam only: the same spots on the other side lie beyond the ends of the row, so they are
+    /// not missing. Red with the row's two long edges alone, which go on for ever: C is 0.78.
+    @Test func aRowOnOneSideOfTheBeamMissesNothing() throws {
+        let truth = try CrystalOrientation(zoneAxis: SIMD3(0, 1, 1), inPlaneAngle: 0.3, cell: Self.aluminium.cell)
+        let solver = try ZoneAxisSolver(structure: Self.aluminium, volts: 200_000, kMax: 1.6)
+        let row = try SpotPattern.simulate(Self.aluminium, orientation: truth, volts: 200_000, kMax: 1.5).spots
+            .filter { abs($0.hkl.h) == abs($0.hkl.k) && abs($0.hkl.k) == abs($0.hkl.l) }
+        let first = try #require(row.min { simd_length($0.position) < simd_length($1.position) }).position
+        let side = row.filter { abs($0.position.x * first.y - $0.position.y * first.x) < 1e-9 && simd_dot($0.position, first) > 0 }
+        #expect(side.count == 3, "\(side.map(\.hkl))")
+        let c = solver.intensityAgreement(of: truth, scale: 1, spots: side.map(\.position), intensities: side.map(\.intensity))
+        #expect(c > 1 - 1e-9, "\(c)")
+    }
+
     @Test func refusals() throws {
         let solver = try ZoneAxisSolver(structure: Self.aluminium, volts: 200_000, kMax: 1.6)
         let o = try CrystalOrientation(zoneAxis: SIMD3(0, 0, 1), cell: Self.aluminium.cell)

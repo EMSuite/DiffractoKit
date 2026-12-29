@@ -87,7 +87,7 @@ struct IndexDynamicalTests {
     }
 
     /// Mutation: `TiltSettings.intensityPower` 0.5 (amplitudes) puts the tilted patterns' median past py4DSTEM's;
-    /// `detectionMargin` 0 fails the kinematic planted sets instead (P44, P45).
+    /// `detectionMargin` 0 fails `atTheDefaultMarginAMissingSpotCountsFromSixteenTimesTheWeakest` instead.
     @Test(arguments: Dynamical.conditions)
     func theBeamDirectionIsNoFurtherOffThanPy4DSTEMs(_ condition: String) throws {
         let file = Dynamical.file
@@ -142,7 +142,7 @@ struct IndexDynamicalTests {
 
     /// Magnesium with the ten strongest spots of a second grain, stretched by 5 %. With the stretch taken out the last pass alone prefers an
     /// orientation that explains 18 of the 30 spots; the zone that needed the stretch explains 20 and stays the answer, not the 6 spots of the
-    /// answer without a stretch. One of 903 stretched patterns of two grains (P59's and these) needs that rule.
+    /// answer without a stretch. One of 903 stretched patterns of two grains (P59's and these) needed that rule when they were counted, on 28 Dec 2026.
     @Test func theZoneThatNeedsTheStretchStays() throws {
         let file = Dynamical.file, mg = try #require(file.phases.firstIndex { $0.name == "Mg" })
         let cases = file.cases.filter { $0.phase == mg }, first = cases[14], second = cases[21]

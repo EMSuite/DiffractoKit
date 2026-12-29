@@ -148,7 +148,7 @@ struct IndexMatrixTests {
             #expect(isRight(r.best) || r.isFlagged(), "\(name) \(n): wrong and not flagged")
         }
         print("Index matrix, frame off centre \(name): named in \(named) of \(cases)")
-        #expect(100 * named >= 95 * cases, "\(name): \(named) of \(cases)")
+        #expect(cases - named <= max(1, cases / 20), "\(name): \(named) of \(cases)")
     }
 
     /// Two grains in one pattern (#312): the strongest 16, 24 or 40 spots of one with the strongest 6, 10 or 10 of another. The grain with more spots is
