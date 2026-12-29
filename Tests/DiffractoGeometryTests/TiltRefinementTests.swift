@@ -10,7 +10,7 @@ import Foundation
 import Testing
 import simd
 import DiffractoCore
-import DiffractoGeometry
+@testable import DiffractoGeometry
 import DiffractoScattering
 
 @Suite struct TiltRefinementTests {
@@ -67,8 +67,9 @@ import DiffractoScattering
 
     /// The default margin, 16: a missing spot counts when it is over 16 times the weakest measured one. Spots of one
     /// brightness span less than that, so there no missing spot counts (the known limit in TiltRefinement.swift).
+    /// Mutation: the default `TiltSettings.detectionMargin` 0 lowers C to 0.996 where the spot 8 times the weakest is missing.
     @Test func atTheDefaultMarginAMissingSpotCountsFromSixteenTimesTheWeakest() throws {
-        let truth = try CrystalOrientation(zoneAxis: SIMD3(1, 1, 2), inPlaneAngle: 0.3, cell: Self.aluminium.cell)
+        let truth = try CrystalOrientation(zoneAxis: SIMD3(1, 1, 0), inPlaneAngle: 0.3, cell: Self.aluminium.cell)
             .tilted(by: SIMD2(0.02, -0.01))
         let pattern = try SpotPattern.simulate(Self.aluminium, orientation: truth, volts: 200_000, kMax: 1.5)
         let solver = try ZoneAxisSolver(structure: Self.aluminium, volts: 200_000, kMax: 1.6)
@@ -79,8 +80,10 @@ import DiffractoScattering
         let measured = ranked.filter { $0.intensity > ranked[0].intensity / 1000 }
         let weakest = try #require(measured.last).intensity
         func without(_ i: Int) -> [SimulatedSpot] { measured.indices.filter { $0 != i }.map { measured[$0] } }
-        let above = try #require(measured.lastIndex { $0.intensity > 20 * weakest })
-        let below = try #require(measured.firstIndex { $0.intensity < 12 * weakest })
+        // only a spot inside the outline of the others can count as missing
+        func inside(_ i: Int) -> Bool { RecordedArea(without(i).map(\.position)).contains(measured[i].position) }
+        let above = try #require(measured.indices.last { measured[$0].intensity > 20 * weakest && inside($0) })
+        let below = try #require(measured.indices.first { measured[$0].intensity < 12 * weakest && inside($0) })
         try #require(above > 0 && below < measured.count - 1)
         #expect(agreement(without(above), \.intensity) < 1 - 1e-4, "\(measured[above].intensity / weakest) times the weakest")
         #expect(agreement(without(below), \.intensity) > 1 - 1e-9, "\(measured[below].intensity / weakest) times the weakest")
@@ -120,6 +123,24 @@ import DiffractoScattering
         #expect(side.count == 3, "\(side.map(\.hkl))")
         let c = solver.intensityAgreement(of: truth, scale: 1, spots: side.map(\.position), intensities: side.map(\.intensity))
         #expect(c > 1 - 1e-9, "\(c)")
+    }
+
+    /// Where two Laue zones meet, a perfect pattern has two spots on one place but for rounding. The line through such a pair points anywhere, so it is no
+    /// edge of the recorded area: every measured spot stays inside. Red when only spots on exactly one place are skipped.
+    @Test func twoSpotsOnOnePlaceDrawNoEdge() {
+        for turn in 0..<20 {
+            let t = 0.1 * Double(turn), x = SIMD2<Double>(cos(t), sin(t)), y = SIMD2<Double>(-sin(t), cos(t))
+            var grid: [SIMD2<Double>] = []
+            for i in -3...3 {
+                for j in -3...3 { grid.append((0.37 * Double(i) + 0.11 * Double(j)) * x + 0.41 * Double(j) * y) }
+            }
+            for k in 0..<63 {
+                let angle = 0.1 * Double(k), offset = SIMD2<Double>(2e-16 * cos(angle), 2e-16 * sin(angle))
+                let spots = grid + grid.map { $0 + offset }, area = RecordedArea(spots)
+                #expect(spots.allSatisfy { area.contains($0) }, "\(turn) \(k)")
+                #expect(!area.contains(1.01 * spots[0]))
+            }
+        }
     }
 
     @Test func refusals() throws {

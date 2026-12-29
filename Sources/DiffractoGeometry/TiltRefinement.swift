@@ -110,8 +110,8 @@ extension ZoneAxisSolver {
     /// recorded area or below the detection margin). `intensityPower` and `detectionMargin` as in
     /// `TiltSettings`: compare two orientations only at the same values of both.
     public func intensityAgreement(of orientation: CrystalOrientation, scale: Double, spots: [SIMD2<Double>],
-                                   intensities: [Double], intensityPower: Double = 0.25,
-                                   detectionMargin: Double = 16) -> Double {
+                                   intensities: [Double], intensityPower: Double = TiltSettings().intensityPower,
+                                   detectionMargin: Double = TiltSettings().detectionMargin) -> Double {
         guard spots.count == intensities.count, !spots.isEmpty else { return -1 }
         let a = intensities.map { pow(max($0, 0), intensityPower) }
         let qn = spots.map { simd_length($0) }
@@ -280,7 +280,8 @@ struct RecordedArea {
                 while chain.count > 1, !turnsLeft(chain[chain.count - 2], chain[chain.count - 1], p) { chain.removeLast() }
                 chain.append(p)
             }
-            for (a, b) in zip(chain, chain.dropFirst()) where a != b {
+            // two spots on one place but for rounding give an edge without a direction
+            for (a, b) in zip(chain, chain.dropFirst()) where simd_distance(a, b) > 1e-6 * margin {
                 let along = simd_normalize(b - a)
                 edges.append((a, SIMD2(-along.y, along.x)))
             }
