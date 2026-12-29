@@ -67,24 +67,32 @@ public nonisolated struct SphericalDensity: Sendable {
     ///   - group: For an inverse pole figure, the crystal's point group; its Laue group is applied. nil for a pole figure, whose poles are the whole family.
     ///   - sigma: The kernel's width in degrees, within `sigmaRange`.
     public init(_ directions: [SIMD3<Double>], weights: [Double]? = nil, group: PointGroup? = nil, sigma: Double = 5) throws {
-        if let weights {
-            guard weights.count == directions.count else { throw Refusal.weights(weights.count, directions: directions.count) }
-            if let bad = weights.first(where: { !($0 >= 0 && $0.isFinite) }) { throw Refusal.weight(bad) }
-        }
+        let shares = try Self.shares(weights, of: directions.count)
         var gathered = try Gathering(sigma: sigma)
         let laue = group?.laue, units = directions.map(Self.unit)
-        // Only the weights' ratios count: over the largest, no sum or square of them leaves the range of a Double.
-        let top = weights?.max() ?? 0, shares = top > 0 ? weights?.map { $0 / top } : weights
         // Copies of one direction gather in one cell when they are first taken to the sector.
         for (n, v) in (laue?.projectToFundamentalSector(units) ?? units).enumerated() { gathered.add(v, weight: shares?[n] ?? 1) }
         self.init(gathered, laue: laue, sigma: sigma)
     }
 
+    static func kappa(sigma: Double) -> Double {
+        let radians = sigma * .pi / 180
+        return 1 / (radians * radians)
+    }
+
+    /// The weights over the largest of them: only their ratios count, and so no sum or square of them leaves the range of a Double.
+    static func shares(_ weights: [Double]?, of count: Int) throws -> [Double]? {
+        guard let weights else { return nil }
+        guard weights.count == count else { throw Refusal.weights(weights.count, directions: count) }
+        if let bad = weights.first(where: { !($0 >= 0 && $0.isFinite) }) { throw Refusal.weight(bad) }
+        let top = weights.max() ?? 0
+        return top > 0 ? weights.map { $0 / top } : weights
+    }
+
     init(_ gathered: Gathering, laue: PointGroup?, sigma: Double) {
         self.sigma = sigma
         self.laue = laue
-        let radians = sigma * .pi / 180
-        kappa = 1 / (radians * radians)
+        kappa = Self.kappa(sigma: sigma)
         ringHeight = gathered.ringHeight
         // Not `properSubgroup`, which knows only the groups of orix's table, in its axes.
         let turns = laue?.elements.filter { !$0.improper } ?? [.identity]
@@ -114,11 +122,17 @@ public nonisolated struct SphericalDensity: Sendable {
     /// The density at a direction of any length, the same at both its ends; 0 without any directions, and NaN where the direction is zero or not finite.
     public func value(at direction: SIMD3<Double>) -> Double {
         let x = Self.unit(direction)
-        return x == .zero ? .nan : scale * (kernels(at: x) + kernels(at: -x))
+        return x == .zero ? .nan : scale * (kernels(at: x).w + kernels(at: -x).w)
+    }
+
+    /// The density at the unit direction `x` and, but for its length, its gradient there.
+    func valueAndGradient(at x: SIMD3<Double>) -> (value: Double, gradient: SIMD3<Double>) {
+        let near = kernels(at: x), far = kernels(at: -x)
+        return (scale * (near.w + far.w), SIMD3(near.x - far.x, near.y - far.y, near.z - far.z))
     }
 
     /// The direction at length 1, whatever its length; zero when it is zero or not finite.
-    private static func unit(_ v: SIMD3<Double>) -> SIMD3<Double> {
+    static func unit(_ v: SIMD3<Double>) -> SIMD3<Double> {
         let longest = max(abs(v.x), abs(v.y), abs(v.z)), sum = v.x + v.y + v.z
         guard longest > 0, longest.isFinite, !sum.isNaN else { return .zero }
         return Vector3.unit(v / longest)
@@ -142,21 +156,25 @@ public nonisolated struct SphericalDensity: Sendable {
     /// The largest exponent κ (1 - cos) that counts: exp(-12) is 6e-6, and as large a share of the kernel lies beyond.
     static let reach = 12.0
 
-    /// Σ w exp(κ (x·v - 1)) over the cells within reach of the unit vector `x`, found by ring and azimuth.
-    private func kernels(at x: SIMD3<Double>) -> Double {
+    /// Fewer cells than this are all looked at: finding the near ones by ring and azimuth takes longer. A test sets it to try both ways.
+    var few = 1000
+
+    /// Σ w exp(κ (x·v - 1)) over the cells v within reach of the unit vector `x`, found by ring and azimuth; and in x, y and z the same sum of the cells' directions.
+    private func kernels(at x: SIMD3<Double>) -> SIMD4<Double> {
         let least = 1 - Self.reach / kappa
-        let radius = least > -1 ? acos(least) : Double.pi
-        let tilt = acos(min(max(x.z, -1), 1)), azimuth = atan2(x.y, x.x), rings = ringStarts.count - 1
-        let first = max(Int((tilt - radius) / ringHeight), 0), last = min(Int((tilt + radius) / ringHeight), rings - 1)
-        guard first <= last else { return 0 }
-        var sum = 0.0
+        var sum = SIMD4<Double>.zero
         func add(_ range: Range<Int>) {
             for k in range {
                 let cell = cells[k]
                 let cosine = x.x * cell.x + x.y * cell.y + x.z * cell.z
-                if cosine > least { sum += cell.w * exp(kappa * (cosine - 1)) }
+                if cosine > least { sum += SIMD4(cell.x, cell.y, cell.z, 1) * (cell.w * exp(kappa * (cosine - 1))) }
             }
         }
+        guard cells.count >= few else { add(cells.indices); return sum }
+        let radius = least > -1 ? acos(least) : Double.pi
+        let tilt = acos(min(max(x.z, -1), 1)), azimuth = atan2(x.y, x.x), rings = ringStarts.count - 1
+        let first = max(Int((tilt - radius) / ringHeight), 0), last = min(Int((tilt + radius) / ringHeight), rings - 1)
+        guard first <= last else { return sum }
         for ring in first...last where ringStarts[ring] < ringStarts[ring + 1] {
             let all = ringStarts[ring]..<ringStarts[ring + 1]
             // cos(radius) = cos t cos θ + sin t sin θ cos Δφ: the widest Δφ over the ring's tilts θ.
@@ -242,19 +260,24 @@ public nonisolated struct SphericalDensity: Sendable {
 extension PoleFigures {
     /// The pole figure of one family, smoothed on the sphere: `poles` is the whole family (`poles(family:lattice:group:)`), turned into the
     /// sample by every orientation. Read it at any direction of the sample.
-    public static func sphericalPoleFigure(_ orientations: Orientations, poles: [SIMD3<Double>], sigma: Double = 5) throws -> SphericalDensity {
+    ///
+    /// - Parameter weights: One per orientation, from 0 up, such as the map points of a grain given by its mean; nil counts each once.
+    public static func sphericalPoleFigure(_ orientations: Orientations, poles: [SIMD3<Double>], weights: [Double]? = nil, sigma: Double = 5) throws -> SphericalDensity {
+        let shares = try SphericalDensity.shares(weights, of: orientations.count)
         var gathered = try SphericalDensity.Gathering(sigma: sigma)
-        for q in orientations.quaternions {
+        for (n, q) in orientations.quaternions.enumerated() {
             let inverse = Rotation(q).inverse
-            for p in poles { gathered.add(inverse * p) }
+            for p in poles { gathered.add(inverse * p, weight: shares?[n] ?? 1) }
         }
         return SphericalDensity(gathered, laue: nil, sigma: sigma)
     }
 
     /// The inverse pole figure of one sample direction, smoothed on the sphere. Read it at any direction of the crystal; the copies of `group`'s Laue
     /// group read the same, so its sector shows all of it.
+    ///
+    /// - Parameter weights: One per orientation, from 0 up, such as the map points of a grain given by its mean; nil counts each once.
     public static func sphericalInversePoleFigure(_ orientations: Orientations, sampleDirection: SIMD3<Double> = Vector3.z, group: PointGroup,
-                                                  sigma: Double = 5) throws -> SphericalDensity {
-        try SphericalDensity(crystalDirections(orientations, sampleDirection: sampleDirection), group: group, sigma: sigma)
+                                                  weights: [Double]? = nil, sigma: Double = 5) throws -> SphericalDensity {
+        try SphericalDensity(crystalDirections(orientations, sampleDirection: sampleDirection), weights: weights, group: group, sigma: sigma)
     }
 }
