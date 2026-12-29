@@ -143,7 +143,7 @@ struct SphericalDensityTests {
         let turned = PointGroup(name: nil, elements: PointGroup.oh.elements.map { turn * $0 * turn.inverse })
         let pole = Self.tilted(20, 10), at = Self.tilted(23, 14)
         let expected = try SphericalDensity([pole], group: PointGroup.oh, sigma: 6), density = try SphericalDensity([turn * pole], group: turned, sigma: 6)
-        for element in turned.elements { #expect(abs(density.value(at: element * (turn * at)) / expected.value(at: at) - 1) < 5e-3) }
+        for element in turned.elements { #expect(abs(density.value(at: element * (turn * at)) / expected.value(at: at) - 1) < 1e-9) }
         #expect(abs(RandomDisorientation(turned).largest - RandomDisorientation(PointGroup.oh).largest) < 1e-9)
     }
 

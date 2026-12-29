@@ -61,8 +61,8 @@ public nonisolated enum PoleFigures {
 
     /// The pole figure of one family: orix's `pole_density_function` of the sample directions on a hemisphere. The directions are
     /// binned as they are made, not held (N × |poles| vectors, #621): the same counts as `PoleDensityFunction.counts` of
-    /// `sampleDirections`, in the same order, each bin a sum of ones. As in orix, a pole within some 10° of the centre is thinned out;
-    /// `sphericalPoleFigure` reads the same everywhere.
+    /// `sampleDirections`, in the same order, each bin a sum of ones. As in orix, a pole within some 10° of the centre reads
+    /// wrong, in the centre itself far too low; `sphericalPoleFigure` reads the same everywhere.
     public static func poleFigure(_ orientations: Orientations, poles: [SIMD3<Double>], resolution: Double = 1, sigma: Double = 5,
                                    hemisphere: EqualAreaGrid.Hemisphere = .upper) -> PoleDensityMap {
         let grid = EqualAreaGrid(resolution: resolution, hemisphere: hemisphere)

@@ -91,7 +91,7 @@ public nonisolated struct SphericalDensity: Sendable {
         var rings = [[SIMD4<Double>]](repeating: [], count: gathered.rings), weight = 0.0
         for sum in gathered.sums where sum.w > 0 {
             weight += sum.w
-            let v = Vector3.unit(SIMD3(sum.x, sum.y, sum.z))
+            let v = Self.unit(SIMD3(sum.x, sum.y, sum.z))
             for turn in turns {
                 let copy = turn * v, end = copy.z < 0 ? -copy : copy
                 rings[gathered.ring(of: end)].append(SIMD4(end, sum.w))
@@ -125,8 +125,8 @@ public nonisolated struct SphericalDensity: Sendable {
     }
 
     /// `value(at:)` of many directions, on all cores: the nodes of a figure's raster. Each costs the few thousand cells in its reach, at any σ. Nodes a
-    /// quarter of σ apart draw a smooth figure: about 13 000 for a pole figure at σ 5°, which took 0.03 to 0.12 s on three cores under Linux. A plain loop:
-    /// a node reads short runs of cells, too few for vDSP or the GPU to gain anything.
+    /// quarter of σ apart draw a smooth figure: about 13 000 for a pole figure at σ 5°. A plain loop, fast enough for one figure; Accelerate and Metal have
+    /// not been tried.
     public func values(at directions: [SIMD3<Double>]) -> [Double] {
         let bands = max(1, min(directions.count, ProcessInfo.processInfo.activeProcessorCount * 8))
         let per = (directions.count + bands - 1) / bands

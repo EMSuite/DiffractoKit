@@ -39,16 +39,16 @@ and are counted apart.
 
 | Package | held | partly | not held | rows |
 |---|---|---|---|---|
-| pymatgen | 17 | 25 | 27 | 69 |
-| py4DSTEM | 7 | 25 | 15 | 47 |
+| pymatgen | 17 | 27 | 26 | 70 |
+| py4DSTEM | 7 | 26 | 28 | 61 |
 | orix | 4 | 14 | 15 | 33 |
 | diffsims / pyxem (documentation only) | 0 | 7 | 2 | 9 |
 | ASE | 2 | 0 | 0 | 2 |
-| **all** | 30 | 71 | 59 | 160 |
+| **all** | 30 | 74 | 71 | 175 |
 
 | Plan | rows | held | partly | not held |
 |---|---|---|---|---|
-| study | 105 | 25 | 61 | 19 |
+| study | 119 | 26 | 66 | 27 |
 | useful | 29 | 4 | 8 | 17 |
 | not planned | 27 | 0 | 0 | 27 |
 
