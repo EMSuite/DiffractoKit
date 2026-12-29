@@ -1,3 +1,0 @@
-# References that do not reproduce on Linux yet, each with its reason and its issue (the five of #141 are fixed).
-# tools/pins/compare.py reports a listed file as known instead of failing; tools/pins/regenerate.sh lets a listed generator
-# fail. Take a line out in the PR that fixes it.
