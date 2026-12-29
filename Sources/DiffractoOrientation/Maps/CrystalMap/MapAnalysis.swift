@@ -256,8 +256,8 @@ public nonisolated struct MapAnalysis: Sendable {
     }
 
     /// The slip systems of `file` for a phase (DefDAP's, without systems whose direction leaves their plane); nil when the phase's
-    /// crystal structure does not fit the file.
-    public static func slipSystems(_ file: SlipSystemFile, phase: CrystalPhase) -> SlipSystemSet? {
+    /// crystal structure does not fit the file. `axes`: the hexagonal crystal axes the map's orientations are given in.
+    public static func slipSystems(_ file: SlipSystemFile, phase: CrystalPhase, axes: HexagonalAxes = .hkl) -> SlipSystemSet? {
         guard let group = phase.pointGroup, let structure = DefDAPCrystalStructure(pointGroup: group) else { return nil }
         let crystal: SlipCrystal
         switch structure {
@@ -269,14 +269,15 @@ public nonisolated struct MapAnalysis: Sendable {
             let l = phase.lattice ?? []
             crystal = .hexagonal(cOverA: l.count >= 3 && l[0] > 0 ? l[2] / l[0] : 1.633)
         }
-        return (try? SlipSystemSet.load(file, crystal: crystal))?.consistent
+        return (try? SlipSystemSet.load(file, crystal: crystal, axes: axes))?.consistent
     }
 
-    /// Every grain's slip under `load` (a sample direction), for the phases `files` gives systems.
-    public func slip(load: SIMD3<Double>, files: [Int: SlipSystemFile], phases: PhaseList) -> [GrainSlip] {
+    /// Every grain's slip under `load` (a sample direction), for the phases `files` gives systems. `axes`: the hexagonal crystal axes
+    /// the map's orientations are given in, `.hkl` as an Oxford file has them, `.tsl` as EDAX, EMsoft, orix and kikuchipy have them.
+    public func slip(load: SIMD3<Double>, files: [Int: SlipSystemFile], phases: PhaseList, axes: HexagonalAxes = .hkl) -> [GrainSlip] {
         var systems: [Int: SlipSystemSet] = [:]
         for (id, file) in files {
-            if let phase = phases[id: id], let set = Self.slipSystems(file, phase: phase) { systems[id] = set }
+            if let phase = phases[id: id], let set = Self.slipSystems(file, phase: phase, axes: axes) { systems[id] = set }
         }
         return table.compactMap { row in
             guard let id = row.phaseID, let set = systems[id] else { return nil }
