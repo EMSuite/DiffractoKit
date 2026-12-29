@@ -190,10 +190,13 @@ import DiffractoOrientation
         let mapped = try #require(try StructurePhaseMappingTests.map(p.scan, width: side, height: side))
         let rich = try #require(p.kind.firstIndex(of: "rich"))
         let orientation = try #require(mapped.matrixOrientations[rich])
-        let beta = try PhaseOrientationCandidate(name: "beta''", crystal: CrystalPresets.betaDoublePrime, kMax: Self.reach)
+        // The run's reflections go a tolerance past its reach.
+        let reflectionReach = StructurePhaseMappingSettings(reachInvAngstrom: Self.reach).reflectionReachInvAngstrom
+        #expect(reflectionReach > Self.reach)
+        let beta = try PhaseOrientationCandidate(name: "beta''", crystal: CrystalPresets.betaDoublePrime, kMax: reflectionReach)
         let general = PhaseVectorMatcher.matchVariants(
             peaks: p.scan[rich], matrixOrientation: orientation,
-            matrixReflections: try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: Self.reach),
+            matrixReflections: try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: reflectionReach),
             phases: [PhaseVariantSet(candidate: beta, relationships: mapped.classification.relationships[0])],
             settings: PhaseOrientationSearchSettings(reachInvAngstrom: Self.reach),
             originX: StructurePhaseMappingTests.origin, originY: StructurePhaseMappingTests.origin, invAngstromPerPixel: StructurePhaseMappingTests.q)

@@ -10,8 +10,10 @@
 //       from its strong positions, every position classified against the variants, and the matches that random disks would give
 //       as well refused (ChanceMatchRule.swift, `falseDiscoveryRate`).
 //
-//  The reach is one number for all of it: the templates and reflections of the matrix and of every candidate are built to
-//  it, and it is the radius the chance guard counts stray vectors in.
+//  The reach is one number for all of it: no disk beyond it is used, and it is the radius the chance guard counts stray vectors in.
+//  The reflections and the matrix's templates go a tolerance past the last disk used (`reflectionReachInvAngstrom`): a disk that
+//  no reflection can explain would be read as another phase's, or turn the matrix. The candidates' templates end at the reach.
+//  They only propose orientations, which are judged by the reflections.
 //
 //  Checked against planted truth (`StructurePhaseMappingTests`); the measurements on real data are in docs/parity.md under
 //  `classifyInTwoPasses`, made with these steps in this order.
@@ -24,9 +26,9 @@ import DiffractoCore
 /// The settings of ``PhaseVectorMatcher/mapFromStructures(scan:scanWidth:scanHeight:matrix:candidates:settings:originX:originY:invAngstromPerPixel:positions:maximumWorkers:isCancelled:progress:)``.
 /// The tolerances mean what they mean in `PhaseVectorSettings` and `PhaseOrientationSearchSettings`, with the same defaults.
 public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
-    /// How far from the origin the detector records, Å⁻¹: the templates and reflections are built to it.
+    /// How far from the origin the detector records, Å⁻¹. No vector beyond it is used.
     public var reachInvAngstrom: Double
-    /// Vectors longer than this are not used, Å⁻¹. 0 uses every vector.
+    /// Vectors longer than this are not used, Å⁻¹. 0, or a value beyond the reach, uses every vector up to the reach.
     public var maximumVectorInvAngstrom: Double
     /// A vector within this distance of a predicted matrix spot is the matrix's, Å⁻¹ (the removal and the grain rule's
     /// spot test).
@@ -79,6 +81,23 @@ public struct StructurePhaseMappingSettings: Sendable, Equatable, Codable {
         self.falseDiscoveryRate = falseDiscoveryRate
         self.minimumPositions = minimumPositions
         self.usesFittedMatrixDistortion = usesFittedMatrixDistortion
+    }
+
+    /// The longest vector a run uses, Å⁻¹: `maximumVectorInvAngstrom`, and never more than the reach. A square detector records past
+    /// the reach in its corners; nothing is predicted there, so a matrix disk out there would count as another phase's.
+    var longestVectorInvAngstrom: Double {
+        maximumVectorInvAngstrom > 0 ? min(maximumVectorInvAngstrom, reachInvAngstrom) : reachInvAngstrom
+    }
+
+    /// How far the reflections and the matrix's templates go, Å⁻¹: a tolerance past the longest vector used, and at least to the reach.
+    /// A disk is measured to within the tolerances, so one just inside the longest vector can be a reflection's that lies just
+    /// outside it. Without that reflection the matrix's own ring there is left over at every position and read as a precipitate
+    /// (Thronsen et al. 2024 cut their vectors at 0.68 Å⁻¹ against templates to 0.70).
+    public var reflectionReachInvAngstrom: Double {
+        guard reachInvAngstrom > 0 else { return reachInvAngstrom }     // no reach at all: refused as such
+        let covered = longestVectorInvAngstrom + max(0, matrixToleranceInvAngstrom, pairRadiusInvAngstrom)
+        // Not past what a reflection list accepts: a reach at its limit stays a valid one.
+        return max(reachInvAngstrom, min(covered, ReflectionList.maximumKMax))
     }
 
     /// The names stored runs hold (``StructurePhaseMapping/Snapshot``): they stay when a property is renamed.
@@ -205,7 +224,7 @@ public struct StructurePhaseMapping: Sendable {
     /// no library entry, so the replay of ``PhaseVectorMatcher/claims(peaks:originX:originY:invAngstromPerPixel:settings:matrixEntry:result:library:)``
     /// has nothing to read; this replays the run from what it kept.
     ///
-    /// - A peak the run could not use (inside the direct beam, past the cut) is `.notMatched`, and so is every peak of a position
+    /// - A peak the run could not use (inside the direct beam, past the cut or the reach) is `.notMatched`, and so is every peak of a position
     ///   that was not run.
     /// - A peak the removal took is `.matrix`: the position's own matrix spots and, where two grains overlap along the beam, a
     ///   neighbouring grain's (`residual`), so the count is `removedCounts`.
@@ -240,7 +259,7 @@ public struct StructurePhaseMapping: Sendable {
             if kept { left[peak]! -= 1 }
             guard let u = PhaseVectorMatcher.experimentalVector(
                 peak: correction?.corrected(peak) ?? peak, coordinates: coordinates, directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom,
-                maximumVectorInvAngstrom: settings.maximumVectorInvAngstrom)
+                maximumVectorInvAngstrom: settings.longestVectorInvAngstrom)
             else { return .notMatched }
             if !kept { return .matrix }
             if own.contains(where: { simd_length($0 - u) <= settings.pairRadiusInvAngstrom }) {
@@ -317,14 +336,15 @@ extension PhaseVectorMatcher {
         // A position that is not chosen is handed on without a peak: every step then has nothing to do there.
         var run = scan
         if let chosen { for i in run.indices where !chosen[i] { run[i] = [] } }
-        let reach = settings.reachInvAngstrom, cut = settings.maximumVectorInvAngstrom
+        let reach = settings.reachInvAngstrom, cut = settings.longestVectorInvAngstrom
+        let reflectionReach = settings.reflectionReachInvAngstrom
         let beam = settings.directBeamRadiusInvAngstrom
 
-        let matrixCandidate = try PhaseOrientationCandidate(name: matrix.name, crystal: matrix.crystal, kMax: reach)
+        let matrixCandidate = try PhaseOrientationCandidate(name: matrix.name, crystal: matrix.crystal, kMax: reflectionReach)
         let matrixSymmetry = matrixCandidate.matcher.library.orientationSymmetry
         var phases: [TwoPassPhase] = []
         for c in candidates {
-            let candidate = try PhaseOrientationCandidate(name: c.name, crystal: c.crystal, kMax: reach,
+            let candidate = try PhaseOrientationCandidate(name: c.name, crystal: c.crystal, kMax: reach, reflectionKMax: reflectionReach,
                                                           excitationSlabInvAngstrom: c.excitationSlabInvAngstrom)
             phases.append(TwoPassPhase(candidate: candidate,
                                        symmetry: candidate.matcher.library.orientationSymmetry))

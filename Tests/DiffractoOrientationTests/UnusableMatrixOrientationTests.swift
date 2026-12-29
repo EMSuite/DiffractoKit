@@ -22,7 +22,6 @@ import DiffractoOrientation
     static let q = 0.012
     static let origin: Float = 63.5
     static let tolerance = 0.02
-    static let reach = 0.75
 
     struct Outcome {
         var learned = 0
@@ -31,7 +30,12 @@ import DiffractoOrientation
         var matrix = 0, matrixIsMatrix = 0
     }
 
-    static func run(shiftInvAngstrom: SIMD2<Double>) throws -> Outcome {
+    /// - Parameters:
+    ///   - reach: how far the disks go, and the longest vector used.
+    ///   - reflectionReach: how far the reflections go.
+    ///   - shiftedOutTo: the shifted positions hold no disk past it.
+    static func run(shiftInvAngstrom: SIMD2<Double>, reach: Double = 0.75, reflectionReach: Double = 0.75,
+                    shiftedOutTo: Double = .infinity) throws -> Outcome {
         let al = CrystalPresets.aluminum, beta = CrystalPresets.betaDoublePrime
         let relation = try OrientationRelationship.rotation(
             OrientationRelationship(candidate: .direction(SIMD3(0, 1, 0)), matrix: .direction(SIMD3(0, 0, 1))),
@@ -40,8 +44,8 @@ import DiffractoOrientation
         let ms = CrystalOrientationSymmetry(laueClass: try #require(al.laueClass))
         let ps = CrystalOrientationSymmetry(laueClass: try #require(beta.laueClass))
         let planted = LearnedOrientationRelationship(relation: relation, positionCount: 0, spreadRad: 0, matrixSymmetry: ms, precipitateSymmetry: ps)
-        let candidate = try PhaseOrientationCandidate(name: "precipitate", crystal: beta, kMax: reach)
-        let matrixCandidate = try PhaseOrientationCandidate(name: "matrix", crystal: al, kMax: reach)
+        let candidate = try PhaseOrientationCandidate(name: "precipitate", crystal: beta, kMax: reflectionReach)
+        let matrixCandidate = try PhaseOrientationCandidate(name: "matrix", crystal: al, kMax: reflectionReach)
         let m = ZoneAxisFrame.matrix(detectorBasis: ZoneAxisFrame.detectorBasis(zoneAxis: SIMD3(0, 0, 1)), inPlaneAngle: Float(12 * Double.pi / 180))
         func inReach(_ spots: [SIMD2<Double>]) -> [SIMD2<Double>] {
             spots.filter { simd_length($0) > 0.15 && simd_length($0) < reach }.sorted { simd_length($0) < simd_length($1) }
@@ -64,7 +68,7 @@ import DiffractoOrientation
             scan.append(pixels(matrixSpots + p)); residual.append(pixels(own(p))); removed.append(matrixSpots.count); kind.append("rich")
         }
         // The matrix alone, every peak shifted: the removal takes none of them.
-        let shifted = pixels(matrixSpots.map { $0 + shiftInvAngstrom })
+        let shifted = pixels(matrixSpots.filter { simd_length($0) < shiftedOutTo }.map { $0 + shiftInvAngstrom })
         for _ in 0..<12 { scan.append(shifted); residual.append(shifted); removed.append(0); kind.append("shifted") }
         for _ in 0..<12 { scan.append(pixels(matrixSpots)); residual.append([]); removed.append(matrixSpots.count); kind.append("matrix") }
 
@@ -72,7 +76,7 @@ import DiffractoOrientation
             residual: MatrixResidualScan(scan: residual, removedCounts: removed, inPlaneCorrectionsRad: [Double](repeating: 0, count: scan.count)),
             matrixOrientations: [simd_double3x3?](repeating: m, count: scan.count),
             phases: [TwoPassPhase(candidate: candidate, symmetry: ps)], matrixSymmetry: ms,
-            settings: PhaseOrientationSearchSettings(reachInvAngstrom: reach),
+            settings: PhaseOrientationSearchSettings(reachInvAngstrom: reach, maximumVectorInvAngstrom: reach),
             originX: origin, originY: origin, invAngstromPerPixel: q,
             matrixReflections: matrixCandidate.reflections, scan: scan, scanWidth: scan.count, minimumPositions: 10))
         var out = Outcome()
@@ -97,6 +101,16 @@ import DiffractoOrientation
         #expect(o.learned >= 1, "\(o)")
         #expect(o.richCalled == o.rich, "\(o)")
         #expect(o.matrixIsMatrix == o.matrix, "\(o)")
+        #expect(o.shiftedCalled == 0, "the matrix's own spots, shifted, were called a precipitate. \(o)")
+    }
+
+    /// The same with aluminium's {420} ring (1.104 1/Å) at the longest vector used, just past it or just inside. No position is
+    /// sure to show those eight disks, so they are not among the spots of which half must be found: 8 of 12 are, of all 20 it were
+    /// less. Mutations: the share taken of every predicted spot (both red), of every spot up to the longest vector (1.106 red).
+    @Test(arguments: [1.10, 1.106])
+    func aRingAtTheLongestVectorIsNotMissed(reach: Double) throws {
+        let o = try Self.run(shiftInvAngstrom: SIMD2(0.03, 0), reach: reach, reflectionReach: reach + 0.02, shiftedOutTo: 0.9)
+        #expect(o.learned >= 1 && o.richCalled == o.rich && o.matrixIsMatrix == o.matrix, "\(o)")
         #expect(o.shiftedCalled == 0, "the matrix's own spots, shifted, were called a precipitate. \(o)")
     }
 }

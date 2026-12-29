@@ -78,6 +78,81 @@ import DiffractoOrientation
         return out
     }
 
+    /// A scan of aluminium alone, on [001], whose disks reach past the detector's nearest edge, with the scale read 0.4 % too small:
+    /// its rings at 0.494, 0.698, 0.988 and 1.104 Å⁻¹ are measured at 0.492, 0.696, 0.984 and 1.100.
+    static func aluminiumAlone(outTo longest: Double, side: Int = 6) throws -> [[SIMD2<Double>]] {
+        let reflections = try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: 1.3)
+        let m = ZoneAxisFrame.matrix(detectorBasis: ZoneAxisFrame.detectorBasis(zoneAxis: SIMD3(0, 0, 1)), inPlaneAngle: Float(12 * Double.pi / 180))
+        let disks = PhaseVectorMatcher.matrixSpots(reflections: reflections, orientation: m, excitationSlabInvAngstrom: 0.02)
+            .map { $0 * 0.996 }.filter { simd_length($0) > 0.15 && simd_length($0) < longest }
+        let pattern = ([SIMD2<Double>(0, 0)] + disks).map { SIMD2(Double(origin) + $0.x / q, Double(origin) + $0.y / q) }
+        return [[SIMD2<Double>]](repeating: pattern, count: side * side)
+    }
+
+    /// Aluminium alone is aluminium wherever the reach ends: with one of its rings just inside, just outside, or in the corners of the
+    /// detector past the reach. A ring that is measured but not predicted is left over at every position and matches a precipitate at
+    /// every position (a published scan of 29,241 positions, reach 1.10: 28,786 called T1), and one of the inner rings turns the
+    /// matrix. Mutations: reflections only to the reach (0.493, 0.697, 0.986 and 1.102 red), the matrix's templates only to
+    /// the reach (0.493 and 0.697 red), vectors used past the reach (a cut of 0 red).
+    @Test(arguments: [0.493, 0.697, 0.90, 0.980, 0.986, 0.995, 1.05, 1.102, 1.12], [0.0, 1.0, 2.0])
+    func aMatrixRingAtTheEdgeOfTheReachIsNoPrecipitate(reach: Double, cutOfReach: Double) throws {
+        let scan = try Self.aluminiumAlone(outTo: 1.4 * reach)
+        let result = try #require(try PhaseVectorMatcher.mapFromStructures(
+            scan: scan, scanWidth: 6, scanHeight: 6, matrix: StructurePhase(name: "Al", crystal: CrystalPresets.aluminum),
+            candidates: [StructurePhase(name: "beta''", crystal: CrystalPresets.betaDoublePrime)],
+            settings: StructurePhaseMappingSettings(reachInvAngstrom: reach, maximumVectorInvAngstrom: cutOfReach * reach),
+            originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.q))
+        #expect(result.map.phaseCounts == [36, 0], "\(result.map.phaseCounts), not indexed \(result.map.results.count { $0.verdict == .notIndexed })")
+        let claims = result.claims(at: 0, peaks: scan[0])
+        #expect(!claims.contains(.unexplained), "\(claims.count { $0 == .unexplained }) disks unexplained")
+        // The match of one position uses the same disks as the run.
+        let used = claims.count { $0 != .notMatched }
+        #expect(result.match(at: 0, peaks: scan[0])?.vectorCount == used, "the match used other disks than the \(used) of the run")
+    }
+
+    /// Two grains of aluminium on [001], 25° apart, that lie over each other in two columns of the scan, with {420} (1.104 Å⁻¹)
+    /// just past the reach or just inside it: of its eight disks one is measured inside, and the weak {400} is not there. The
+    /// neighbour's grain is found by the share of its spots that are measured. Eight of the twelve that are sure to lie within the
+    /// reach are; of all twenty it is nine, too few, and the second grain's disks would stay as if they were a precipitate's.
+    /// Mutations: the share taken of every predicted spot (both red), of every spot up to the reach (1.106 red).
+    @Test(arguments: [1.10, 1.106])
+    func aGrainUnderAnotherIsFoundWithARingAtTheEdgeOfTheReach(reach: Double) throws {
+        let reflections = try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: 1.3)
+        func grain(_ degrees: Double) -> [SIMD2<Double>] {
+            let m = ZoneAxisFrame.matrix(detectorBasis: ZoneAxisFrame.detectorBasis(zoneAxis: SIMD3(0, 0, 1)), inPlaneAngle: Float(degrees * .pi / 180))
+            let spots = PhaseVectorMatcher.matrixSpots(reflections: reflections, orientation: m, excitationSlabInvAngstrom: 0.02).map { $0 * 0.996 }
+            return spots.filter { simd_length($0) > 0.15 && simd_length($0) < 0.9 } + spots.filter { abs(simd_length($0) - 1.10) < 0.01 }.prefix(1)
+        }
+        func pixels(_ disks: [SIMD2<Double>]) -> [SIMD2<Double>] {
+            ([SIMD2<Double>(0, 0)] + disks).map { SIMD2(Double(Self.origin) + $0.x / Self.q, Double(Self.origin) + $0.y / Self.q) }
+        }
+        let a = grain(12), b = grain(37), width = 12, height = 6
+        #expect(a.count == 9 && b.count == 9)
+        let scan = (0..<width * height).map { i in pixels(i % width < 5 ? a : i % width < 7 ? a + b : b) }
+        let result = try #require(try PhaseVectorMatcher.mapFromStructures(
+            scan: scan, scanWidth: width, scanHeight: height, matrix: StructurePhase(name: "Al", crystal: CrystalPresets.aluminum),
+            candidates: [StructurePhase(name: "beta''", crystal: CrystalPresets.betaDoublePrime)],
+            settings: StructurePhaseMappingSettings(reachInvAngstrom: reach), originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.q))
+        #expect(result.map.phaseCounts == [width * height, 0], "\(result.map.phaseCounts)")
+        let left = scan.indices.map { i in result.claims(at: i, peaks: scan[i]).count { $0 != .matrix && $0 != .notMatched } }
+        #expect(left.allSatisfy { $0 == 0 }, "disks left at \(left.count { $0 > 0 }) positions, at most \(left.max() ?? 0)")
+    }
+
+    /// How far the reflections go: a tolerance past the longest vector used, the larger of the two, never short of the reach and never
+    /// past what a reflection list accepts. A cut a tolerance short of the reach (Thronsen et al.: 0.68 against 0.70) leaves them at it.
+    @Test func theReflectionsGoATolerancePastTheLongestVector() {
+        func reflectionReach(_ reach: Double, cut: Double = 0, tolerance: Double = 0.02, pairRadius: Double = 0.02) -> Double {
+            StructurePhaseMappingSettings(reachInvAngstrom: reach, maximumVectorInvAngstrom: cut, matrixToleranceInvAngstrom: tolerance,
+                                          pairRadiusInvAngstrom: pairRadius).reflectionReachInvAngstrom
+        }
+        #expect(abs(reflectionReach(1.2) - 1.22) < 1e-12 && abs(reflectionReach(1.2, cut: 1.6) - 1.22) < 1e-12)
+        #expect(abs(reflectionReach(1.2, cut: 1.19) - 1.21) < 1e-12 && abs(reflectionReach(0.70, cut: 0.68) - 0.70) < 1e-12)
+        #expect(reflectionReach(1.2, cut: 0.5) == 1.2)
+        #expect(abs(reflectionReach(1.2, tolerance: 0.03) - 1.23) < 1e-12 && abs(reflectionReach(1.2, pairRadius: 0.04) - 1.24) < 1e-12)
+        #expect(reflectionReach(ReflectionList.maximumKMax) == ReflectionList.maximumKMax)
+        #expect(reflectionReach(0) == 0 && reflectionReach(-1) == -1 && reflectionReach(.nan).isNaN)
+    }
+
     /// The whole chain from pixels: every plain position's matrix is found on [001] exactly, every rich and weak position is
     /// beta'' (phase 1 of the map), every plain position is the matrix (phase 0), the map's counts say the same, and one
     /// relationship is learned from the 24 rich positions.
