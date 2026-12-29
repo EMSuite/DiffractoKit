@@ -126,13 +126,14 @@ struct IndexDynamicalTests {
         #expect(k.over5 <= y.over5, "\(k.over5) over 5° off against py4DSTEM's \(y.over5)")
     }
 
-    /// The same pattern with its spots in another order, its intensities in another unit and its lengths off by 1e-10 has the same first answer. Here
-    /// the solver's fifth and sixth candidates can be a mirror pair with one score: both are refined, or rounding chooses which.
-    /// Red with the candidates cut at five: anatase [-1 -1 -1] tilted by 1 degree gave two answers 58.7° apart, neither flagged.
+    /// The same pattern with its spots in another order, its intensities in another unit and its lengths off by 1e-10 has the same first answer.
+    /// Red without the rule for equal evidence: in nine of the ten crystals, up to 78° apart. In part: 69 of the patterns, all tilts and zones of
+    /// each crystal and both beams.
     @Test(arguments: Dynamical.structures.indices)
     func theOrderOfTheSpotsChoosesNothing(_ i: Int) throws {
         let file = Dynamical.file, indexer = try PatternOrientation(structure: Dynamical.structures[i], volts: file.volts)
-        for (n, p) in file.cases.enumerated() where p.phase == i && n % 3 == 2 {
+        let own = file.cases.enumerated().filter { $0.element.phase == i }
+        for (n, p) in PlantedSets.areWhole ? own.filter({ $0.offset % 3 == 2 }) : PlantedSets.part(own.count, every: 7, turn: i).map({ own[$0] }) {
             let r = try #require(indexer.index(spots: p.positions, intensities: p.intensities))
             let again = try #require(indexer.index(spots: p.positions.reversed().map { $0 * (1 + 1e-10) }, intensities: p.intensities.reversed().map { 3.7 * $0 }))
             let off = indexer.solver.angle(between: r.best.orientation, and: again.best.orientation, includingHalfTurn: false) * 180 / .pi
@@ -163,12 +164,13 @@ struct IndexDynamicalTests {
     }
 
     /// The crystal of each pattern among the ten: the kit's first, or its first tie, against py4DSTEM's `CrystalPhase`.
+    /// In part: 24 of the 120 patterns, of all ten crystals and both beams (all 120 are tilted by 1°).
     @Test(arguments: [0, 0.03])
     func theTruePhaseIsNamedAsOftenAsByPy4DSTEM(_ scaleWindow: Double) throws {
         let file = Dynamical.file
         var counts = (first: 0, firstTie: 0, aloneAndWrong: 0, py4DSTEM: 0, cases: 0)
-        for p in file.cases {
-            guard let named = p.py4dstem_phase else { continue }
+        let named = file.cases.filter { $0.py4dstem_phase != nil }
+        for p in PlantedSets.areWhole ? named : PlantedSets.part(named.count, every: 5).map({ named[$0] }) {
             let ranked = try PhaseFinder.rank(spots: p.positions, candidates: Dynamical.structures, volts: file.volts,
                                               solverSettings: .init(scaleWindow: scaleWindow))
             let tie = ranked.filter { $0.tie == 0 }.map(\.candidate)
@@ -180,10 +182,10 @@ struct IndexDynamicalTests {
                 print("  \(file.phases[p.phase].name) \(p.condition) \(p.zone) named \(file.phases[tie[0]].name), "
                       + "scale \(ranked[0].scale)")
             }
-            if named == p.phase { counts.py4DSTEM += 1 }
+            if p.py4dstem_phase == p.phase { counts.py4DSTEM += 1 }
         }
         print("Find Phases dynamical, scale window \(scaleWindow): \(counts)")
-        #expect(counts.cases == 120)
+        #expect(named.count == 120)
         // Up to 0.30.0 the free scale gave 108 first, 115 in the first tie and 5 named alone and wrong (#308).
         #expect(counts.first >= counts.py4DSTEM && counts.firstTie == counts.cases && counts.aloneAndWrong == 0)
     }

@@ -11,6 +11,7 @@
 //  the truth is the best or an alternative on every pattern. How often it is the best is no measure: where it is an
 //  alternative the two agree but for rounding (the largest gap is 3e-6), and a convention orders them.
 //  The same patterns stretched by a known 3.5 and 7 % (docs/parity.md P62) come back through `index(…, stretchLimit:)`.
+//  Four of the tests read a part of the patterns on a pull request into another branch than main (`PlantedSets`).
 //
 
 import DiffractoKitTestSupport
@@ -39,6 +40,9 @@ private enum IndexMatrix {
         do { return try JSONDecoder().decode(MatrixFile.self, from: Data(contentsOf: url)) } catch { fatalError("\(error)") }
     }()
     static let phases = ["Au", "MgO", "Fe", "SrTiO3", "Mg", "Zr", "TiO2", "WS2"]
+
+    /// The crystal's place among them: where a part of its patterns starts (`PlantedSets.part`).
+    static func turn(_ name: String) -> Int { phases.firstIndex(of: name) ?? 0 }
 
     static func structure(_ phase: MatrixPhase) -> CrystalStructure {
         let c = phase.cell
@@ -109,18 +113,19 @@ struct IndexMatrixTests {
 
     /// The same pattern with its spots in another order and its intensities in another unit has the same first answer (within the 1° that makes two
     /// orientations one), also where two fit equally (a zero layer and its half turn about the beam, whose evidence differs by rounding alone).
-    /// Red before: 92 of the 464 patterns gave another first answer, flagged, for one of three orders.
+    /// Red before: 92 of the 464 patterns gave another first answer, flagged, for one of three orders. In part: 67 patterns, all tilts of each crystal.
     @Test(arguments: IndexMatrix.phases)
     func theOrderOfTheSpotsChoosesNothing(_ name: String) throws {
         let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
         let indexer = try PatternOrientation(structure: IndexMatrix.structure(phase), volts: IndexMatrix.file.volts)
-        for n in stride(from: 0, to: phase.cases.count, by: 3) {
+        let count = phase.cases.count, read = PlantedSets.areWhole ? Array(0 ..< count) : PlantedSets.part(count, every: 7, turn: IndexMatrix.turn(name))
+        for (place, n) in read.enumerated() {
             let (spots, intensities) = IndexMatrix.spots(phase.cases[n]), stretch = PatternStretch(ratio: 1.05, axisRad: 0.37 * Double(n)).applying
             let r = try #require(indexer.index(spots: spots, intensities: intensities))
             let again = try #require(indexer.index(spots: spots.reversed(), intensities: intensities.reversed().map { 3.7 * $0 }))
             let off = indexer.solver.angle(between: r.best.orientation, and: again.best.orientation, includingHalfTurn: false) * 180 / .pi
             #expect(off <= 1, "\(name) \(n): \(off)° apart")
-            guard n % 9 == 0, let s = indexer.index(spots: spots.map { stretch * $0 }, intensities: intensities, stretchLimit: 0.08) else { continue }
+            guard place % 9 == 0, let s = indexer.index(spots: spots.map { stretch * $0 }, intensities: intensities, stretchLimit: 0.08) else { continue }
             let t = try #require(indexer.index(spots: spots.reversed().map { stretch * $0 }, intensities: intensities.reversed(), stretchLimit: 0.08))
             let apart = indexer.solver.angle(between: s.best.orientation, and: t.best.orientation, includingHalfTurn: false) * 180 / .pi
             #expect(apart <= 1, "\(name) \(n) stretched: \(apart)° apart")
@@ -130,14 +135,16 @@ struct IndexMatrixTests {
     /// The patterns as a square camera frame records them, 0.8 Å⁻¹ to each side of a point 0.24 Å⁻¹ off the beam: the spots beyond its edge are not
     /// missing (`TiltRefinement.swift`). The planted orientation is named on 320 of the 321 patterns with 8 spots or more on the frame, and no wrong one
     /// stands without a flag. Red when a prediction counts up to the |q| of the longest spot: 251, and 20 wrong ones without a flag.
+    /// In part: 67 patterns, all tilts of each crystal but 1° of gold.
     @Test(arguments: IndexMatrix.phases)
     func aFrameOffTheBeamsCentreMovesNothing(_ name: String) throws {
         let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
         let indexer = try PatternOrientation(structure: IndexMatrix.structure(phase), volts: IndexMatrix.file.volts)
         let limit = 2 * Double.pi / 180
         var cases = 0, named = 0
-        for (n, p) in phase.cases.enumerated() {
-            let (spots, intensities) = IndexMatrix.spots(p)
+        let count = phase.cases.count
+        for n in PlantedSets.areWhole ? Array(0 ..< count) : PlantedSets.part(count, every: 5, turn: IndexMatrix.turn(name)) {
+            let p = phase.cases[n], (spots, intensities) = IndexMatrix.spots(p)
             let seen = spots.indices.filter { abs(spots[$0].x - 0.2) <= 0.8 && abs(spots[$0].y + 0.13) <= 0.8 }
             guard seen.count >= 8 else { continue }
             cases += 1
@@ -152,8 +159,9 @@ struct IndexMatrixTests {
     }
 
     /// Two grains in one pattern (#312): the strongest 16, 24 or 40 spots of one with the strongest 6, 10 or 10 of another. The grain with more spots is
-    /// the best answer or an alternative in 19 of 20 patterns, and an answer that is neither is flagged.
+    /// the best answer or an alternative in all but one, or one in twenty, of a crystal's patterns, and an answer that is neither is flagged.
     /// Red before, ranked on the intensities alone: Au, MgO and Fe (108 of 135 named), Zr (55 of 58) and an unflagged answer on TiO2.
+    /// In part: 85 pairs, all tilts of each crystal.
     @Test(arguments: IndexMatrix.phases)
     func aSecondGrainDoesNotHideTheFirst(_ name: String) throws {
         let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
@@ -165,9 +173,10 @@ struct IndexMatrixTests {
             return (order.map { spots[$0] }, order.map { intensities[$0] / top })
         }
         let cases = phase.cases.filter { $0.spots.count >= 3 * 12 }
-        var named = 0
-        for (n, p) in cases.enumerated() {
-            let size = sizes[n % 3], other = cases[(n + 7) % cases.count]
+        var named = 0, count = 0
+        for n in PlantedSets.areWhole ? Array(0 ..< cases.count) : PlantedSets.part(cases.count, every: 5, turn: IndexMatrix.turn(name)) {
+            count += 1
+            let p = cases[n], size = sizes[n % 3], other = cases[(n + 7) % cases.count]
             let one = strongest(p, size.0), two = strongest(other, size.1)
             let r = try #require(indexer.index(spots: one.spots + two.spots, intensities: one.intensities + two.intensities))
             func isWithin(_ o: IndexedOrientation, _ q: MatrixCase) throws -> Bool {
@@ -177,11 +186,12 @@ struct IndexMatrixTests {
             if try ([r.best] + r.alternatives).contains(where: { try isWithin($0, p) }) { named += 1 }
             #expect(try r.isFlagged() || isWithin(r.best, p) || isWithin(r.best, other), "\(name) \(n): neither grain and not flagged")
         }
-        print("Index matrix, two grains \(name): the first named in \(named) of \(cases.count)")
-        #expect(20 * named >= 19 * cases.count, "\(name): \(named) of \(cases.count)")
+        print("Index matrix, two grains \(name): the first named in \(named) of \(count)")
+        #expect(count - named <= max(1, count / 20), "\(name): \(named) of \(count)")
     }
 
-    /// Every fourth pattern of the matrix with 12 spots or more (two fix any stretch), stretched by a known ratio along an axis that turns from pattern to pattern: the orientation is among
+    /// Every fourth pattern of the matrix with 12 spots or more (two fix any stretch; in part 39 patterns, at least two tilts of each crystal and all of
+    /// them together), stretched by a known ratio along an axis that turns from pattern to pattern: the orientation is among
     /// the answers and the stretch is measured, where the plain call finds almost none; unstretched, the answer is the plain one.
     /// The patterns of the other crystals, indexed as this one, show what the extra freedom costs.
     @Test(arguments: IndexMatrix.phases)
@@ -193,7 +203,9 @@ struct IndexMatrixTests {
             guard let r else { return false }
             return ([r.best] + r.alternatives).contains { indexer.solver.angle(between: $0.orientation, and: truth, includingHalfTurn: false) <= 2 * degree }
         }
-        let cases = stride(from: 0, to: phase.cases.count, by: 4).map { phase.cases[$0] }.filter { $0.spots.count >= 3 * 12 }
+        let count = phase.cases.count, turn = IndexMatrix.turn(name)
+        let read = PlantedSets.areWhole ? PlantedSets.part(count, every: 4) : PlantedSets.part(count, every: 11, turn: turn)
+        let cases = read.map { phase.cases[$0] }.filter { $0.spots.count >= 3 * 12 }
         var lines: [String] = []
         for ratio in [1.035, 1.07] {
             var plain = 0, right = 0, ratioOff = 0.0
@@ -213,7 +225,7 @@ struct IndexMatrixTests {
             lines.append("\(ratio): right \(right) (plain \(plain)) of \(cases.count), ratio off \(ratioOff)")
             #expect(right >= cases.count - 1, "\(name) at \(ratio): \(right) of \(cases.count)")
             // the control: without a stretch most patterns stay unfound (at most 2 of a crystal's 8 to 15 come out, MgO at 1.035)
-            #expect(plain <= 2, "\(name) at \(ratio): the plain call has \(plain) right")
+            #expect(plain <= min(2, cases.count / 3), "\(name) at \(ratio): the plain call has \(plain) right")
             #expect(ratioOff <= 0.01, "\(name) at \(ratio): the stretch is off by \(ratioOff)")
         }
         for p in cases {
@@ -224,7 +236,9 @@ struct IndexMatrixTests {
         // Wrong crystals: an answer that explains most of the pattern (agreement 0.85 on 12 spots), before and after.
         var wrong = (cases: 0, plain: 0, stretched: 0)
         for other in IndexMatrix.file.phases where other.name != name {
-            for p in stride(from: 1, to: other.cases.count, by: 20).map({ other.cases[$0] }) {
+            // Three patterns of each, at 0, 1 and 2 degrees; in part one of them, the tilt in turn.
+            let three = [1, 21, 41]
+            for p in (PlantedSets.areWhole ? three : [three[(turn + IndexMatrix.turn(other.name)) % 3]]).map({ other.cases[$0] }) {
                 let (spots, intensities) = IndexMatrix.spots(p)
                 func explains(_ r: PatternOrientationResult?) -> Bool { r.map { $0.best.positions.agreement >= 0.85 && $0.best.positions.matched >= 12 } ?? false }
                 wrong.cases += 1
