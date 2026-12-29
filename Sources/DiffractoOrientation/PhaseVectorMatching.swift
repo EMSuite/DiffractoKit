@@ -361,6 +361,26 @@ public enum PhaseVectorMatcher {
         }
     }
 
+    /// `body` at 0 ..< `count` on worker threads, the answers in order. For a step whose positions read only what was fixed before
+    /// it: the worker count then moves no number. The indices are dealt round-robin, as the scan's other steps deal them.
+    static func onWorkers<Value: SendableMetatype>(_ count: Int, maximumWorkers: Int?, _ body: @Sendable (Int) -> Value) -> [Value] {
+        guard count > 0 else { return [] }
+        let workers = max(1, min(maximumWorkers ?? ProcessInfo.processInfo.activeProcessorCount, count))
+        if workers == 1 { return (0..<count).map(body) }
+        return [Value](unsafeUninitializedCapacity: count) { buffer, initialized in
+            let slots = Slots(base: buffer.baseAddress!)
+            DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                for i in Swift.stride(from: worker, to: count, by: workers) { (slots.base + i).initialize(to: body(i)) }
+            }
+            initialized = count
+        }
+    }
+
+    /// Uninitialised memory of `onWorkers`; every index is written by exactly one worker.
+    private struct Slots<Value>: @unchecked Sendable {
+        let base: UnsafeMutablePointer<Value>
+    }
+
     /// The positions done so far, shared by the workers: a lock around a captured counter, as in the apps' original.
     final class ProgressCounter: @unchecked Sendable {
         private let lock = NSLock()

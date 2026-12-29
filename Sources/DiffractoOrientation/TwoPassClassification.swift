@@ -196,7 +196,7 @@ extension PhaseVectorMatcher {
         // itself, a little off (a shifted origin, a wrong calibration), and a phase indexed on it is the matrix's spots read as
         // a precipitate. Such a position teaches no relationship and is never indexed (DiffractoKit#94). Needs the matrix's
         // reflections; without them nothing is judged.
-        let hasUnusableMatrix: [Bool] = (0..<total).map { i in
+        let hasUnusableMatrix = onWorkers(total, maximumWorkers: maximumWorkers) { i -> Bool in
             guard let reflections = matrixReflections, let m = matrixOrientations[i], residual.removedCounts[i] == 0 else { return false }
             let spots = matrixSpots(reflections: reflections, orientation: m, excitationSlabInvAngstrom: matrixRemovalSlabInvAngstrom)
             guard spots.count >= 2 else { return false }
@@ -225,7 +225,8 @@ extension PhaseVectorMatcher {
             func refined(_ r: LearnedOrientationRelationship) -> LearnedOrientationRelationship {
                 refiningOrientationRelationship(r, positions: inputs, candidate: candidates[k], settings: passTwo,
                                                 matrixSymmetry: matrixSymmetry, precipitateSymmetry: phases[k].symmetry,
-                                                originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel)
+                                                originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+                                                maximumWorkers: maximumWorkers)
             }
             let first = rough.map(refined)
             let merged = mergingCloseRelationships(first, matrixSymmetry: matrixSymmetry, precipitateSymmetry: phases[k].symmetry)
@@ -275,7 +276,7 @@ extension PhaseVectorMatcher {
         }
 
         // The free search's own orientation against the learned relationships.
-        let angles: [Double] = free.indices.map { i in
+        let angles = onWorkers(total, maximumWorkers: maximumWorkers) { [free, relationships] i -> Double in
             let f = free[i]
             guard f.verdict == .indexed, let m = matrixOrientations[i], let p = f.orientation, !relationships[f.phaseIndex].isEmpty else { return .nan }
             let observed = OrientationVariantSet.observedRelation(matrixOrientation: m, precipitateOrientation: p)

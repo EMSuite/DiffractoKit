@@ -88,12 +88,15 @@ extension StructurePhaseMapping {
             /// This kit computes another number of reflections from the structure than the kit that made the run. Only the
             /// number is compared: a kit that lists as many in another order or frame has to raise the schema version.
             case otherReflections(String)
-            /// The header states what no run has (a scan or a phase list that does not fit together, a scale that is not positive, a
-            /// distortion that cannot be undone), or a column is missing, has another length or type, or holds what no run writes:
+            /// The header states what no run has (a scan or a phase list that does not fit together, a scale that is not a positive
+            /// number, an origin that is none, a reach no list of reflections is built to, a distortion that cannot be undone or
+            /// that the settings had left out), or a column is missing, has another length or type, or holds what no run writes:
             /// an unknown code, a negative count, a phase that is not there, an indexed position without an orientation, an
             /// orientation or relation that is no rotation, a verdict and a reason that do not go together, or a result at a
-            /// position that was not run. Any other damaged number is not noticed: a file that can be damaged needs a checksum of
-            /// its own.
+            /// position that was not run. Checked at such a position are the two verdicts, the reason, the matrix orientation, the
+            /// disks left and the count of those removed, and as everywhere that no count is negative and no phase is one that is
+            /// not there. Any other damaged number (a score, a runner-up that is another phase of the run, another count of tries)
+            /// is not noticed, there or elsewhere: a file that can be damaged needs a checksum of its own.
             case malformed(String)
             /// A structure is refused, as `mapFromStructures` would refuse it.
             case structure(ACOMError)
@@ -218,7 +221,8 @@ extension StructurePhaseMapping {
 
     // MARK: Writing
 
-    /// The run as stored data. A run made at a scale that is not positive, which indexes nothing, is not read back.
+    /// The run as stored data. A run made at a scale that is not a positive finite number, or about an origin that is not
+    /// finite, indexes nothing and is not read back (``Snapshot/RestoreError/malformed(_:)``).
     public var snapshot: Snapshot {
         guard case .detectorPixels(let originX, let originY, let scale) = coordinates else {
             preconditionFailure("mapFromStructures reads detector pixels")
@@ -323,6 +327,9 @@ extension StructurePhaseMapping {
         guard header.invAngstromPerPixel.isFinite, header.invAngstromPerPixel > 0, header.originX.isFinite, header.originY.isFinite else {
             throw .malformed("the calibration")
         }
+        // A reach no run is made with, named here as the header's fault: from the structures it would read as theirs.
+        let reach = header.settings.reachInvAngstrom
+        guard reach > 0, reach <= ReflectionList.maximumKMax else { throw .malformed("the reach") }
         guard candidates.count == phaseCount - 1 else {
             throw .otherCandidateCount(expected: phaseCount - 1, given: candidates.count)
         }
@@ -333,7 +340,7 @@ extension StructurePhaseMapping {
         for (k, phase) in ([matrix] + candidates).enumerated() {
             guard phase.crystal.fingerprint == header.structureFingerprints[k] else { throw .otherStructure(phase.name) }
             do {
-                reflections.append(try PhaseOrientationCandidate.reflections(of: phase.crystal, kMax: header.settings.reachInvAngstrom))
+                reflections.append(try PhaseOrientationCandidate.reflections(of: phase.crystal, kMax: reach))
             } catch { throw .structure(error) }
             guard reflections[k].count == header.reflectionCounts[k] else { throw .otherReflections(phase.name) }
             guard let symmetry = ACOMTemplateLibrary.orientationSymmetry(of: phase.crystal) else { throw .structure(.noLaueClass) }
@@ -412,7 +419,10 @@ extension StructurePhaseMapping {
 
         var distortion: MatrixSpotDistortion?, correction: PeakCorrection?
         if let d = header.matrixDistortion {
-            guard d.affine.count == 4, d.pairCount >= 0 else { throw .malformed("the matrix distortion") }
+            // Without the setting no distortion is fitted, and the rebuilt run would apply this one.
+            guard header.settings.usesFittedMatrixDistortion, d.affine.count == 4, d.pairCount >= 0 else {
+                throw .malformed("the matrix distortion")
+            }
             let stored = MatrixSpotDistortion(affine: simd_double2x2(columns: (SIMD2(d.affine[0], d.affine[1]), SIMD2(d.affine[2], d.affine[3]))),
                                               pairCount: d.pairCount, residualInvAngstrom: d.residualInvAngstrom,
                                               residualWithoutStretchInvAngstrom: d.residualWithoutStretchInvAngstrom)

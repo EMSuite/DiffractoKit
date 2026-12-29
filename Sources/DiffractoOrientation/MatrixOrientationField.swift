@@ -202,7 +202,7 @@ extension PhaseVectorMatcher {
     /// are turned in the plane by the rotation that best lays them on the measured vectors (least squares over the pairs
     /// within three tolerances, twice, at most ``matrixInPlaneCorrectionLimitRad``; none with fewer than two pairs), and
     /// every usable measured vector within `toleranceInvAngstrom` of one of them is removed. A position without an
-    /// orientation loses nothing.
+    /// orientation loses nothing. The positions are dealt over all cores; the result does not depend on how many.
     ///
     /// - Parameters:
     ///   - scan: the scan the field was made from, in detector pixels.
@@ -227,21 +227,32 @@ extension PhaseVectorMatcher {
                                            directBeamRadiusInvAngstrom: Double = 0.15,
                                            maximumVectorInvAngstrom: Double = 0,
                                            neighbouringGrains: MatrixNeighbourhood? = nil) -> MatrixResidualScan? {
+        removingMatrixSpots(scan: scan, field: field, reflections: reflections, originX: originX, originY: originY,
+                            invAngstromPerPixel: invAngstromPerPixel, toleranceInvAngstrom: toleranceInvAngstrom,
+                            excitationSlabInvAngstrom: excitationSlabInvAngstrom,
+                            directBeamRadiusInvAngstrom: directBeamRadiusInvAngstrom, maximumVectorInvAngstrom: maximumVectorInvAngstrom,
+                            neighbouringGrains: neighbouringGrains, maximumWorkers: nil)
+    }
+
+    /// The same on at most `maximumWorkers` threads (nil: the active processor count). It moves no number.
+    static func removingMatrixSpots(scan: [[SIMD2<Double>]], field: MatrixOrientationField, reflections: [ACOMReflection],
+                                    originX: Float, originY: Float, invAngstromPerPixel: Double,
+                                    toleranceInvAngstrom: Double, excitationSlabInvAngstrom: Double,
+                                    directBeamRadiusInvAngstrom: Double, maximumVectorInvAngstrom: Double,
+                                    neighbouringGrains: MatrixNeighbourhood?, maximumWorkers: Int?) -> MatrixResidualScan? {
         guard scan.count == field.orientations.count, gridHolds(scan.count, width: field.width, height: field.height)
         else { return nil }
         // Each position's orientation reduced by the matrix symmetry, to tell the grains of a neighbourhood apart.
         let reduced: [simd_double3x3?] = neighbouringGrains.map { n in
-            field.orientations.map { m in m.flatMap { (try? n.symmetry.reduce($0))?.matrix } }
+            onWorkers(scan.count, maximumWorkers: maximumWorkers) { i in field.orientations[i].flatMap { (try? n.symmetry.reduce($0))?.matrix } }
         } ?? []
-        var out: [[SIMD2<Double>]] = []
-        out.reserveCapacity(scan.count)
-        var removedCounts = [Int](repeating: 0, count: scan.count)
-        var corrections = [Double](repeating: 0, count: scan.count)
-        for (position, peaks) in scan.enumerated() {
-            guard let orientation = field.orientations[position] else { out.append(peaks); continue }
+        // A position reads the field and its own peaks, so the positions run on worker threads.
+        let positions = onWorkers(scan.count, maximumWorkers: maximumWorkers) { position -> (left: [SIMD2<Double>], correction: Double) in
+            let peaks = scan[position]
+            guard let orientation = field.orientations[position] else { return (peaks, 0) }
             var spots = matrixSpots(reflections: reflections, orientation: orientation,
                                     excitationSlabInvAngstrom: excitationSlabInvAngstrom)
-            guard !spots.isEmpty else { out.append(peaks); continue }
+            guard !spots.isEmpty else { return (peaks, 0) }
             // The usable vector of every peak, nil for the direct beam, a peak past the maximum and a non-finite position (they stay).
             let vectors: [SIMD2<Double>?] = peaks.map {
                 experimentalVector(peak: $0, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
@@ -259,7 +270,6 @@ extension PhaseVectorMatcher {
             // The in-plane rotation that lays the matrix spots on the measured vectors (`fittingInPlane`).
             let fitted = fittingInPlane(spots: spots, vectors: vectors.compactMap { $0 }, toleranceInvAngstrom: toleranceInvAngstrom)
             spots = fitted.spots
-            corrections[position] = fitted.rotationRad
             var isMatrix = vectors.map { v in v.flatMap { nearest($0) }.map { $0.distance <= toleranceInvAngstrom } ?? false }
             // The other grains of the neighbourhood: one orientation per grain, in row-major order of first appearance.
             if let n = neighbouringGrains, n.radius >= 1, let own = reduced[position] {
@@ -299,14 +309,11 @@ extension PhaseVectorMatcher {
                     }
                 }
             }
-            var kept: [SIMD2<Double>] = []
-            kept.reserveCapacity(peaks.count)
-            for (peak, taken) in zip(peaks, isMatrix) {
-                if taken { removedCounts[position] += 1 } else { kept.append(peak) }
-            }
-            out.append(kept)
+            return (zip(peaks, isMatrix).compactMap { peak, taken in taken ? nil : peak }, fitted.rotationRad)
         }
-        return MatrixResidualScan(scan: out, removedCounts: removedCounts, inPlaneCorrectionsRad: corrections)
+        return MatrixResidualScan(scan: positions.map(\.left),
+                                  removedCounts: scan.indices.map { scan[$0].count - positions[$0].left.count },
+                                  inPlaneCorrectionsRad: positions.map(\.correction))
     }
 }
 
@@ -383,7 +390,7 @@ extension PhaseVectorMatcher {
     /// stays where it is, and a grain of a few positions inside another stays, because their patterns do not fit the
     /// neighbours' zone. The neighbourhood is read from the input field, so the result does not depend on the order of
     /// the positions. A replaced position carries the template's bin angle (the matcher's in-plane refinement is not applied
-    /// to it); the removal fits the angle anyway.
+    /// to it); the removal fits the angle anyway. The positions are dealt over all cores.
     ///
     /// - Parameters:
     ///   - scan: the scan the field was made from, in detector pixels.
@@ -413,11 +420,12 @@ extension PhaseVectorMatcher {
                                        maximumVectorInvAngstrom: maximumVectorInvAngstrom,
                                        neighbourhoodRadius: neighbourhoodRadius, keepFraction: keepFraction,
                                        explainedBy: reflections, toleranceInvAngstrom: toleranceInvAngstrom,
-                                       excitationSlabInvAngstrom: excitationSlabInvAngstrom, chosen: nil)
+                                       excitationSlabInvAngstrom: excitationSlabInvAngstrom, chosen: nil, maximumWorkers: nil)
     }
 
     /// The same for a run over chosen positions only: a position that is not chosen counts as one outside the scan, so it is
-    /// not among "all the other positions of the window" either. nil: every position.
+    /// not among "all the other positions of the window" either. nil: every position. At most `maximumWorkers` threads (nil: the
+    /// active processor count), which moves no number: a position reads the input field, never another position's repair.
     static func regularizingMatrixOrientations(_ field: MatrixOrientationField, scan: [[SIMD2<Double>]],
                                                matcher: ACOMMatcher,
                                                originX: Float, originY: Float, invAngstromPerPixel: Double,
@@ -425,7 +433,7 @@ extension PhaseVectorMatcher {
                                                neighbourhoodRadius: Int, keepFraction: Float,
                                                explainedBy reflections: [ACOMReflection]?,
                                                toleranceInvAngstrom: Double, excitationSlabInvAngstrom: Double,
-                                               chosen: [Bool]?) -> MatrixOrientationRegularization? {
+                                               chosen: [Bool]?, maximumWorkers: Int?) -> MatrixOrientationRegularization? {
         let width = field.width, height = field.height
         guard scan.count == field.results.count, scan.count == field.orientations.count, neighbourhoodRadius >= 1 else { return nil }
         let (positions, overflow) = width.multipliedReportingOverflow(by: height)
@@ -436,89 +444,90 @@ extension PhaseVectorMatcher {
         // plain rotation angle between their reduced matrices. Two orientations on opposite sides of the fundamental zone's
         // boundary read as far apart; the effect is no repair there, never a wrong one.
         let symmetry = library.orientationSymmetry
-        let reduced: [simd_double3x3?] = field.orientations.enumerated().map { i, m in
-            guard let m, field.results[i].templateIndex >= 0 else { return nil }
+        let reduced: [simd_double3x3?] = onWorkers(scan.count, maximumWorkers: maximumWorkers) { i in
+            guard let m = field.orientations[i], field.results[i].templateIndex >= 0 else { return nil }
             return (try? symmetry.reduce(m))?.matrix
         }
         // A zero-order pattern fixes the in-plane angle only up to a half turn about the beam (the templates are exactly
         // pi-periodic with the flat excitation model), so a position's orientation is also its half-turned twin: lab x and y
         // negated. Where the beam is no two-fold axis of the crystal the two reduce to different matrices.
-        let reducedTwin: [simd_double3x3?] = field.orientations.enumerated().map { i, m in
-            guard let m, field.results[i].templateIndex >= 0 else { return nil }
+        let reducedTwin: [simd_double3x3?] = onWorkers(scan.count, maximumWorkers: maximumWorkers) { i in
+            guard let m = field.orientations[i], field.results[i].templateIndex >= 0 else { return nil }
             return (try? symmetry.reduce(simd_double3x3(columns: (-m.columns.0, -m.columns.1, m.columns.2))))?.matrix
         }
         let cosDistinct = cos(library.distinctOrientationRadians)
-        func nearMatrices(_ x: simd_double3x3, _ y: simd_double3x3) -> Bool {
+        @Sendable func nearMatrices(_ x: simd_double3x3, _ y: simd_double3x3) -> Bool {
             let t = x.transpose * y
             return (t[0][0] + t[1][1] + t[2][2] - 1) / 2 > cosDistinct
         }
-        func near(_ i: Int, _ j: Int) -> Bool {
+        @Sendable func near(_ i: Int, _ j: Int) -> Bool {
             guard let a = reduced[i], let b = reduced[j] else { return false }
             if nearMatrices(a, b) { return true }
             if let twin = reducedTwin[i], nearMatrices(twin, b) { return true }
             return false
         }
+        // What a position takes instead of its own orientation; nil where it keeps it.
+        @Sendable func repair(_ i: Int) -> (result: OrientationResult, orientation: simd_double3x3)? {
+            let row = i / width, column = i % width
+            guard reduced[i] != nil else { return nil }
+            // The other positions of the window, and those of them that have an orientation.
+            var neighbours: [Int] = []
+            var others = 0
+            for r in max(0, row - min(neighbourhoodRadius, height))...min(height - 1, row + min(neighbourhoodRadius, height)) {
+                for c in max(0, column - min(neighbourhoodRadius, width))...min(width - 1, column + min(neighbourhoodRadius, width)) where !(r == row && c == column) {
+                    if let chosen, !chosen[r * width + c] { continue }
+                    others += 1
+                    if reduced[r * width + c] != nil { neighbours.append(r * width + c) }
+                }
+            }
+            guard !neighbours.isEmpty else { return nil }
+            var dominant = neighbours[0], dominantCount = 0
+            for j in neighbours {
+                let count = neighbours.reduce(0) { $0 + (near($1, j) ? 1 : 0) }
+                if count > dominantCount { dominant = j; dominantCount = count }
+            }
+            guard 2 * dominantCount > others, !near(i, dominant), let theirOrientation = field.orientations[dominant] else { return nil }
+            // The spot test, with the neighbour's own orientation (its in-plane angle included).
+            if let reflections, let ownOrientation = field.orientations[i] {
+                let vectors = experimentalVectors(peaks: scan[i], originX: originX, originY: originY,
+                                                  invAngstromPerPixel: invAngstromPerPixel,
+                                                  directBeamRadiusInvAngstrom: directBeamRadiusInvAngstrom,
+                                                  maximumVectorInvAngstrom: maximumVectorInvAngstrom)
+                let theirs = predictedSpotsFound(vectors: vectors, orientation: theirOrientation, reflections: reflections,
+                                                 toleranceInvAngstrom: toleranceInvAngstrom,
+                                                 excitationSlabInvAngstrom: excitationSlabInvAngstrom)
+                let mine = predictedSpotsFound(vectors: vectors, orientation: ownOrientation, reflections: reflections,
+                                               toleranceInvAngstrom: toleranceInvAngstrom,
+                                               excitationSlabInvAngstrom: excitationSlabInvAngstrom)
+                // found/predicted compared without dividing: theirs.found / theirs.predicted >= mine.found / mine.predicted.
+                if theirs.found >= 2 && theirs.found * max(1, mine.predicted) >= mine.found * theirs.predicted {
+                    return (field.results[dominant], theirOrientation)
+                }
+            }
+            // The score test, with this position's own match around the neighbour's zone.
+            let dominantZone = library.zoneAxes[field.results[dominant].templateIndex]
+            let peaks = usableACOMPeaks(scan[i], originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+                                        directBeamRadiusInvAngstrom: directBeamRadiusInvAngstrom,
+                                        maximumVectorInvAngstrom: maximumVectorInvAngstrom)
+            let candidate = matcher.match(peaks: peaks, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
+                                          near: dominantZone, withinRadians: library.distinctOrientationRadians)
+            guard candidate.templateIndex >= 0, candidate.score >= keepFraction * field.results[i].score else { return nil }
+            let candidateOrientation = library.orientationMatrix(templateIndex: candidate.templateIndex,
+                                                                inPlaneAngle: candidate.inPlaneAngle, mirrored: candidate.mirrored)
+            // A match around the zone that is still not the grain's orientation (another in-plane angle) is no repair.
+            guard let candidateReduced = (try? symmetry.reduce(candidateOrientation))?.matrix,
+                  let candidateTwin = (try? symmetry.reduce(simd_double3x3(columns: (-candidateOrientation.columns.0, -candidateOrientation.columns.1, candidateOrientation.columns.2))))?.matrix,
+                  nearMatrices(candidateReduced, reduced[dominant]!) || nearMatrices(candidateTwin, reduced[dominant]!) else { return nil }
+            return (candidate, candidateOrientation)
+        }
+        let repairs = onWorkers(positions, maximumWorkers: maximumWorkers, repair)
         var results = field.results, orientations = field.orientations
         var changed: [Int] = []
-        for row in 0..<height {
-            for column in 0..<width {
-                let i = row * width + column
-                guard reduced[i] != nil else { continue }
-                // The other positions of the window, and those of them that have an orientation.
-                var neighbours: [Int] = []
-                var others = 0
-                for r in max(0, row - min(neighbourhoodRadius, height))...min(height - 1, row + min(neighbourhoodRadius, height)) {
-                    for c in max(0, column - min(neighbourhoodRadius, width))...min(width - 1, column + min(neighbourhoodRadius, width)) where !(r == row && c == column) {
-                        if let chosen, !chosen[r * width + c] { continue }
-                        others += 1
-                        if reduced[r * width + c] != nil { neighbours.append(r * width + c) }
-                    }
-                }
-                guard !neighbours.isEmpty else { continue }
-                var dominant = neighbours[0], dominantCount = 0
-                for j in neighbours {
-                    let count = neighbours.reduce(0) { $0 + (near($1, j) ? 1 : 0) }
-                    if count > dominantCount { dominant = j; dominantCount = count }
-                }
-                guard 2 * dominantCount > others, !near(i, dominant), let theirOrientation = field.orientations[dominant] else { continue }
-                // The spot test, with the neighbour's own orientation (its in-plane angle included).
-                if let reflections, let ownOrientation = field.orientations[i] {
-                    let vectors = experimentalVectors(peaks: scan[i], originX: originX, originY: originY,
-                                                      invAngstromPerPixel: invAngstromPerPixel,
-                                                      directBeamRadiusInvAngstrom: directBeamRadiusInvAngstrom,
-                                                      maximumVectorInvAngstrom: maximumVectorInvAngstrom)
-                    let theirs = predictedSpotsFound(vectors: vectors, orientation: theirOrientation, reflections: reflections,
-                                                     toleranceInvAngstrom: toleranceInvAngstrom,
-                                                     excitationSlabInvAngstrom: excitationSlabInvAngstrom)
-                    let mine = predictedSpotsFound(vectors: vectors, orientation: ownOrientation, reflections: reflections,
-                                                   toleranceInvAngstrom: toleranceInvAngstrom,
-                                                   excitationSlabInvAngstrom: excitationSlabInvAngstrom)
-                    // found/predicted compared without dividing: theirs.found / theirs.predicted >= mine.found / mine.predicted.
-                    if theirs.found >= 2 && theirs.found * max(1, mine.predicted) >= mine.found * theirs.predicted {
-                        results[i] = field.results[dominant]
-                        orientations[i] = theirOrientation
-                        changed.append(i)
-                        continue
-                    }
-                }
-                // The score test, with this position's own match around the neighbour's zone.
-                let dominantZone = library.zoneAxes[field.results[dominant].templateIndex]
-                let peaks = usableACOMPeaks(scan[i], originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
-                                            directBeamRadiusInvAngstrom: directBeamRadiusInvAngstrom,
-                                            maximumVectorInvAngstrom: maximumVectorInvAngstrom)
-                let candidate = matcher.match(peaks: peaks, originX: originX, originY: originY, invAngstromPerPixel: invAngstromPerPixel,
-                                              near: dominantZone, withinRadians: library.distinctOrientationRadians)
-                guard candidate.templateIndex >= 0, candidate.score >= keepFraction * field.results[i].score else { continue }
-                let candidateOrientation = library.orientationMatrix(templateIndex: candidate.templateIndex,
-                                                                    inPlaneAngle: candidate.inPlaneAngle, mirrored: candidate.mirrored)
-                // A match around the zone that is still not the grain's orientation (another in-plane angle) is no repair.
-                guard let candidateReduced = (try? symmetry.reduce(candidateOrientation))?.matrix,
-                      let candidateTwin = (try? symmetry.reduce(simd_double3x3(columns: (-candidateOrientation.columns.0, -candidateOrientation.columns.1, candidateOrientation.columns.2))))?.matrix,
-                      nearMatrices(candidateReduced, reduced[dominant]!) || nearMatrices(candidateTwin, reduced[dominant]!) else { continue }
-                results[i] = candidate
-                orientations[i] = candidateOrientation
-                changed.append(i)
-            }
+        for (i, repair) in repairs.enumerated() {
+            guard let repair else { continue }
+            results[i] = repair.result
+            orientations[i] = repair.orientation
+            changed.append(i)
         }
         return MatrixOrientationRegularization(
             field: MatrixOrientationField(width: width, height: height, results: results, orientations: orientations),
