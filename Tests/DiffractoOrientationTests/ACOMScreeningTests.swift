@@ -144,7 +144,7 @@ import DiffractoOrientation
             all += reference.count
         }
         #expect(all > 0)
-        if l.testDescription == "default" { #expect(left * 20 < all, "\(left) of \(all) templates left") }
+        if l.testDescription == "default" { #expect(left * 100 < all, "\(left) of \(all) templates left") }
     }
 }
 
