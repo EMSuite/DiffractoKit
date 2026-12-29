@@ -140,7 +140,7 @@ extension PoleFigures {
     ///     Twins turned singly give too low a limit.
     ///   - seed: The same seed gives the same turns, on any number of cores.
     /// - Returns: One per figure, in their order.
-    /// - Throws: `CancellationError` once the task is cancelled, at the next turn.
+    /// - Throws: `CancellationError` once the task is cancelled, a few turns later.
     @concurrent public static func strongestByChance(_ grains: Orientations, weights: [Double]? = nil, together: [Int]? = nil, figures: [Figure], sigma: Double = 5,
                                                      turns: Int = 1000, seed: UInt64 = 0) async throws -> [StrongestByChance] {
         let shares = try SphericalDensity.shares(weights, of: grains.count)
@@ -154,19 +154,17 @@ extension PoleFigures {
             return body
         }
         let turned = try figures.map { try TurnedFigure($0, grains: grains, shares: shares, bodies: bodies, sigma: sigma) }
-        let count = numbers.count, cancelled = Mutex(false)
+        let count = numbers.count, cores = ProcessInfo.processInfo.activeProcessorCount
         let densities = Mutex([[Double]](repeating: [Double](repeating: 0, count: turns), count: figures.count))
-        try await withTaskCancellationHandler {
-            // The turns run on dispatch threads, where `Task.isCancelled` reads false.
-            DispatchQueue.concurrentPerform(iterations: turns) { turn in
-                guard !cancelled.withLock({ $0 }) else { return }
-                let rotations = RandomTurns.rotations(count, seed: seed, turn: turn)
-                let strongest = turned.map { $0.strongest(turnedBy: rotations) }
-                densities.withLock { for (n, density) in strongest.enumerated() { $0[n][turn] = density } }
-            }
+        // A few turns for each core at a time: in between the task stops when it is cancelled, and lets others on.
+        for first in stride(from: 0, to: turns, by: 4 * cores) {
             try Task.checkCancellation()
-        } onCancel: {
-            cancelled.withLock { $0 = true }
+            DispatchQueue.concurrentPerform(iterations: min(4 * cores, turns - first)) { k in
+                let rotations = RandomTurns.rotations(count, seed: seed, turn: first + k)
+                let strongest = turned.map { $0.strongest(turnedBy: rotations) }
+                densities.withLock { for (n, density) in strongest.enumerated() { $0[n][first + k] = density } }
+            }
+            await Task.yield()
         }
         return densities.withLock { $0.map { StrongestByChance(densities: $0.sorted()) } }
     }
