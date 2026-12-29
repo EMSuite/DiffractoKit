@@ -52,7 +52,16 @@ public struct PhaseOrientationCandidate: Sendable {
     public init(name: String, crystal: CrystalStructure, kMax: Double,
                 templateSettings: ACOMTemplateSettings = ACOMTemplateSettings(),
                 excitationSlabInvAngstrom: Double = 0.05) throws(ACOMError) {
-        let reflections = try Self.reflections(of: crystal, kMax: kMax)
+        try self.init(name: name, crystal: crystal, kMax: kMax, reflectionKMax: kMax, templateSettings: templateSettings,
+                      excitationSlabInvAngstrom: excitationSlabInvAngstrom)
+    }
+
+    /// The same with the reflections up to `reflectionKMax` and the templates up to `kMax`
+    /// (`StructurePhaseMappingSettings.reflectionReachInvAngstrom` says why they differ).
+    init(name: String, crystal: CrystalStructure, kMax: Double, reflectionKMax: Double,
+         templateSettings: ACOMTemplateSettings = ACOMTemplateSettings(),
+         excitationSlabInvAngstrom: Double = 0.05) throws(ACOMError) {
+        let reflections = try Self.reflections(of: crystal, kMax: reflectionKMax)
         let library = try ACOMTemplateLibrary.generate(crystal: crystal, kMax: kMax, settings: templateSettings)
         guard let matcher = ACOMMatcher(library: library) else { throw .invalidSettings("no FFT plan for the library's azimuthal length") }
         self.init(name: name, matcher: matcher, reflections: reflections, excitationSlabInvAngstrom: excitationSlabInvAngstrom)

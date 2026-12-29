@@ -378,6 +378,6 @@ extension StructurePhaseMapping {
         PhaseOrientationSearchSettings(reachInvAngstrom: settings.reachInvAngstrom, pairRadiusInvAngstrom: settings.pairRadiusInvAngstrom,
                                        residualCutoffInvAngstrom: settings.residualCutoffInvAngstrom,
                                        directBeamRadiusInvAngstrom: settings.directBeamRadiusInvAngstrom,
-                                       maximumVectorInvAngstrom: settings.maximumVectorInvAngstrom)
+                                       maximumVectorInvAngstrom: settings.longestVectorInvAngstrom)
     }
 }

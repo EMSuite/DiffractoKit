@@ -78,6 +78,49 @@ import DiffractoOrientation
         return out
     }
 
+    /// A scan of aluminium alone, on [001], whose disks reach past the detector's nearest edge, with the scale read 0.4 % too small:
+    /// {400} (0.989 Å⁻¹) is measured at 0.985 and {420} (1.105) at 1.101.
+    static func aluminiumAlone(outTo longest: Double, side: Int = 6) throws -> [[SIMD2<Double>]] {
+        let reflections = try PhaseOrientationCandidate.reflections(of: CrystalPresets.aluminum, kMax: 1.3)
+        let m = ZoneAxisFrame.matrix(detectorBasis: ZoneAxisFrame.detectorBasis(zoneAxis: SIMD3(0, 0, 1)), inPlaneAngle: Float(12 * Double.pi / 180))
+        let disks = PhaseVectorMatcher.matrixSpots(reflections: reflections, orientation: m, excitationSlabInvAngstrom: 0.02)
+            .map { $0 * 0.996 }.filter { simd_length($0) > 0.15 && simd_length($0) < longest }
+        let pattern = ([SIMD2<Double>(0, 0)] + disks).map { SIMD2(Double(origin) + $0.x / q, Double(origin) + $0.y / q) }
+        return [[SIMD2<Double>]](repeating: pattern, count: side * side)
+    }
+
+    /// Aluminium alone is aluminium wherever the reach ends: with one of its rings just inside, just outside, or in the corners of the
+    /// detector past the reach. A ring that is measured but not predicted is left over at every position and matches a precipitate at
+    /// every position (a published scan of 29,241 positions, reach 1.10: 28,786 called T1).
+    /// Mutations: reflections only to the reach (0.986 and 1.102 red), vectors used past the reach (0.90 red).
+    @Test(arguments: [0.90, 0.980, 0.986, 0.995, 1.05, 1.102, 1.12], [0.0, 1.0, 2.0])
+    func aMatrixRingAtTheEdgeOfTheReachIsNoPrecipitate(reach: Double, cutOfReach: Double) throws {
+        let scan = try Self.aluminiumAlone(outTo: 1.4 * reach)
+        let result = try #require(try PhaseVectorMatcher.mapFromStructures(
+            scan: scan, scanWidth: 6, scanHeight: 6, matrix: StructurePhase(name: "Al", crystal: CrystalPresets.aluminum),
+            candidates: [StructurePhase(name: "beta''", crystal: CrystalPresets.betaDoublePrime)],
+            settings: StructurePhaseMappingSettings(reachInvAngstrom: reach, maximumVectorInvAngstrom: cutOfReach * reach),
+            originX: Self.origin, originY: Self.origin, invAngstromPerPixel: Self.q))
+        #expect(result.map.phaseCounts == [36, 0], "\(result.map.phaseCounts), not indexed \(result.map.results.count { $0.verdict == .notIndexed })")
+        let claims = result.claims(at: 0, peaks: scan[0])
+        #expect(!claims.contains(.unexplained), "\(claims.count { $0 == .unexplained }) disks unexplained")
+    }
+
+    /// How far the reflections go: a tolerance past the longest vector used, the larger of the two, never short of the reach and never
+    /// past what a reflection list accepts. A cut a tolerance short of the reach (Thronsen et al.: 0.68 against 0.70) leaves them at it.
+    @Test func theReflectionsGoATolerancePastTheLongestVector() {
+        func reflectionReach(_ reach: Double, cut: Double = 0, tolerance: Double = 0.02, pairRadius: Double = 0.02) -> Double {
+            StructurePhaseMappingSettings(reachInvAngstrom: reach, maximumVectorInvAngstrom: cut, matrixToleranceInvAngstrom: tolerance,
+                                          pairRadiusInvAngstrom: pairRadius).reflectionReachInvAngstrom
+        }
+        #expect(abs(reflectionReach(1.2) - 1.22) < 1e-12 && abs(reflectionReach(1.2, cut: 1.6) - 1.22) < 1e-12)
+        #expect(abs(reflectionReach(1.2, cut: 1.19) - 1.21) < 1e-12 && abs(reflectionReach(0.70, cut: 0.68) - 0.70) < 1e-12)
+        #expect(reflectionReach(1.2, cut: 0.5) == 1.2)
+        #expect(abs(reflectionReach(1.2, tolerance: 0.03) - 1.23) < 1e-12 && abs(reflectionReach(1.2, pairRadius: 0.04) - 1.24) < 1e-12)
+        #expect(reflectionReach(ReflectionList.maximumKMax) == ReflectionList.maximumKMax)
+        #expect(reflectionReach(0) == 0 && reflectionReach(-1) == -1 && reflectionReach(.nan).isNaN)
+    }
+
     /// The whole chain from pixels: every plain position's matrix is found on [001] exactly, every rich and weak position is
     /// beta'' (phase 1 of the map), every plain position is the matrix (phase 0), the map's counts say the same, and one
     /// relationship is learned from the 24 rich positions.

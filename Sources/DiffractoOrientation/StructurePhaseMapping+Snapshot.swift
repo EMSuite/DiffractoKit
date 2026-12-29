@@ -91,14 +91,15 @@ extension StructurePhaseMapping {
             /// number is compared: a kit that lists as many in another order or frame has to raise the schema version.
             case otherReflections(String)
             /// The header states what no run has (a scan or a phase list that does not fit together, a scale that is not a positive
-            /// number, an origin that is none, a reach no list of reflections is built to, a distortion that cannot be undone or
-            /// that the settings had left out), or a column is missing, has another length or type, or holds what no run writes:
-            /// an unknown code, a negative count, a phase that is not there, an indexed position without an orientation, an
-            /// orientation or relation that is no rotation, a verdict and a reason that do not go together, or a result at a
-            /// position that was not run. Checked at such a position are the two verdicts, the reason, the matrix orientation, the
-            /// disks left and the count of those removed, and as everywhere that no count is negative and no phase is one that is
-            /// not there. Any other damaged number (a score, a runner-up that is another phase of the run, another count of tries)
-            /// is not noticed, there or elsewhere: a file that can be damaged needs a checksum of its own.
+            /// number, an origin that is none, a reach no list of reflections is built to, a distortion that cannot be undone or that
+            /// the settings had left out), or a column is missing, has another length or type, or holds what no run writes: an
+            /// unknown code, a negative count, a phase that is not there, an indexed position without an orientation, an orientation
+            /// or relation that is no rotation, a verdict and a reason that do not go together, a match refused as chance in a run
+            /// with that rule off, or a result at a position that was not run. Checked at such a position are the two verdicts, the
+            /// reason, the matrix orientation, the disks left and the count of those removed, and as everywhere that no count is
+            /// negative and no phase is one that is not there. Any other damaged number (a score, a runner-up that is another phase
+            /// of the run, another count of tries) is not noticed, there or elsewhere: a file that can be damaged needs a checksum of
+            /// its own.
             case malformed(String)
             /// A structure is refused, as `mapFromStructures` would refuse it.
             case structure(ACOMError)
@@ -346,7 +347,7 @@ extension StructurePhaseMapping {
         for (k, phase) in ([matrix] + candidates).enumerated() {
             guard phase.crystal.fingerprint == header.structureFingerprints[k] else { throw .otherStructure(phase.name) }
             do {
-                reflections.append(try PhaseOrientationCandidate.reflections(of: phase.crystal, kMax: reach))
+                reflections.append(try PhaseOrientationCandidate.reflections(of: phase.crystal, kMax: header.settings.reflectionReachInvAngstrom))
             } catch { throw .structure(error) }
             guard reflections[k].count == header.reflectionCounts[k] else { throw .otherReflections(phase.name) }
             guard let symmetry = ACOMTemplateLibrary.orientationSymmetry(of: phase.crystal) else { throw .structure(.noLaueClass) }
