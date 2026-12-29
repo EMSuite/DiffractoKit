@@ -3,7 +3,7 @@
 # with tools/pins/compare.py. The Linux reference job (.github/workflows/references.yml) runs exactly this; it also runs
 # on a Mac. Run from the repo root.
 #
-#   tools/pins/regenerate.sh --setup   first build the four venvs, the two pinned source clones, the scattering table
+#   tools/pins/regenerate.sh --setup   first build the five venvs, the two pinned source clones, the scattering table
 #                                      and the beta'' CIF under ../References and References/ (CONTRIBUTING.md)
 #   tools/pins/regenerate.sh           regenerate and compare
 #
@@ -22,7 +22,7 @@ clone() {  # url, commit, destination: a pinned source clone some generators che
 
 if [ "${1:-}" = "--setup" ]; then
   set -e
-  for oracle in pymatgen orix py4dstem ase; do
+  for oracle in pymatgen orix py4dstem ase defdap; do
     [ -x "$PY/$oracle/bin/python" ] || python3.12 -m venv "$PY/$oracle"
     "$PY/$oracle/bin/pip" install -q -r "tools/pins/requirements/$oracle.txt"
   done
@@ -71,6 +71,7 @@ generators=(
   orix:orix/orientation-api-pins.py
   orix:orix/stereographic-pins.py
   orix:orix/spherical-density-pins.py
+  defdap:defdap/hexagonal-axes-pins.py
   pymatgen:tilt-planner/planted.py
   py4dstem:orientation-symmetry/family-pins.py
   py4dstem:orientation-symmetry/family-real-pins.py
