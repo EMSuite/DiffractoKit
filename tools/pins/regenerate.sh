@@ -84,6 +84,8 @@ generators=(
 #                                 history; color-table.py above rebuilds its Swift table from the committed fixture
 #   acom-matcher/pins.py          records the 4DSTEM Studio working tree's HEAD and file hashes, which move with the app
 #   two-beam-thickness/disc.py    needs an abTEM 1.0.10 venv the job does not build (about 6 min); fit.py is a diagnostic
+#   two-beam-thickness/materials.py, double-diffraction/stacks.py  the same abTEM venv (4 min and 1 min)
+#   index-dynamical/planted.py    py4DSTEM's Bloch waves and matches, 6 min on four cores: too long for every reference run
 
 known=$(sed -e 's/#.*//' -e 's/[[:space:]]*$//' tools/pins/known-differences.txt 2>/dev/null | grep -v '^$' || true)
 failed=0

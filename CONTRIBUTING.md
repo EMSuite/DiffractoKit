@@ -11,7 +11,8 @@ swift test -c release
 ```
 
 The package builds optimised code in release mode; a Debug build of the reflection loops and the ring fit is slow. The tests
-read committed fixtures and need no Python.
+read committed fixtures and need no Python. `DIFFRACTOKIT_WHOLE_SETS=1 swift test -c release` reads the large planted sets whole, as
+CI does on a pull request into `main`; without it six tests read a part of them, as CI does on one into another branch.
 
 ## How numbers are checked
 

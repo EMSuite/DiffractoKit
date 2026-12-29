@@ -26,8 +26,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A new push stops the older run of its pull request only. On main every merge keeps its run: after a merge of prose alone `test` is skipped, so a
+# stopped run would leave the code merged just before it untested.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 env:
@@ -113,7 +115,11 @@ jobs:
         run: |
           xcode-select -p
           swift --version
+      # A pull request into another branch than main reads a part of the largest planted sets (Tests/DiffractoKitTestSupport/PlantedSets.swift); every
+      # other run reads them whole.
       - name: Gate (swift test, release)
+        env:
+          DIFFRACTOKIT_WHOLE_SETS: ${{ github.event_name == 'pull_request' && github.base_ref != 'main' && '0' || '1' }}
         run: swift test -c release
       - name: Consumer check (a separate package, the public API only)
         run: tools/consumer-check/run.sh
