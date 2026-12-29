@@ -156,8 +156,8 @@ public nonisolated struct SphericalDensity: Sendable {
     /// The largest exponent κ (1 - cos) that counts: exp(-12) is 6e-6, and as large a share of the kernel lies beyond.
     static let reach = 12.0
 
-    /// Fewer cells than this are all looked at: finding the near ones by ring and azimuth takes longer.
-    private static let few = 1000
+    /// Fewer cells than this are all looked at: finding the near ones by ring and azimuth takes longer. A test sets it to try both ways.
+    var few = 1000
 
     /// Σ w exp(κ (x·v - 1)) over the cells v within reach of the unit vector `x`, found by ring and azimuth; and in x, y and z the same sum of the cells' directions.
     private func kernels(at x: SIMD3<Double>) -> SIMD4<Double> {
@@ -170,7 +170,7 @@ public nonisolated struct SphericalDensity: Sendable {
                 if cosine > least { sum += SIMD4(cell.x, cell.y, cell.z, 1) * (cell.w * exp(kappa * (cosine - 1))) }
             }
         }
-        guard cells.count >= Self.few else { add(cells.indices); return sum }
+        guard cells.count >= few else { add(cells.indices); return sum }
         let radius = least > -1 ? acos(least) : Double.pi
         let tilt = acos(min(max(x.z, -1), 1)), azimuth = atan2(x.y, x.x), rings = ringStarts.count - 1
         let first = max(Int((tilt - radius) / ringHeight), 0), last = min(Int((tilt + radius) / ringHeight), rings - 1)
@@ -274,6 +274,8 @@ extension PoleFigures {
 
     /// The inverse pole figure of one sample direction, smoothed on the sphere. Read it at any direction of the crystal; the copies of `group`'s Laue
     /// group read the same, so its sector shows all of it.
+    ///
+    /// - Parameter weights: One per orientation, from 0 up, such as the map points of a grain given by its mean; nil counts each once.
     public static func sphericalInversePoleFigure(_ orientations: Orientations, sampleDirection: SIMD3<Double> = Vector3.z, group: PointGroup,
                                                   weights: [Double]? = nil, sigma: Double = 5) throws -> SphericalDensity {
         try SphericalDensity(crystalDirections(orientations, sampleDirection: sampleDirection), weights: weights, group: group, sigma: sigma)

@@ -2,9 +2,10 @@
 //  StrongestByChance.swift
 //  The strongest place of a figure, and how strong it gets when the same grains are turned at random (DiffractoKit#315).
 //
-//  With few grains a map without texture has strong places too: 48 grains of a public nickel scan reach 9.9 × random in 5 of 100 random turns. So a
-//  strongest place says nothing by itself. The test here is a randomisation test (Fisher; for directions Mardia & Jupp, Directional Statistics, 2000):
-//  turn every grain at random, draw the same figure with the same smoothing, keep its strongest place, repeat.
+//  With few grains a map without texture has strong places too: 48 grains of a public nickel scan, twins turned together, reach 9.9 × random in 5 of 100
+//  random turns. So a strongest place says nothing by itself. The test here is a randomisation test (Fisher 1935, The Design of Experiments; for
+//  directions Mardia & Jupp 2000, Directional Statistics): turn every grain at random, draw the same figure with the same smoothing, keep its strongest
+//  place, repeat.
 //
 //  Turns are uniform over all rotations (Shoemake 1992, Graphics Gems III, 124) and act on the sample's side: a grain O, sample to crystal, becomes
 //  O R⁻¹. Grains that turn together keep the turn between them, as twins do, which share poles.
@@ -12,7 +13,9 @@
 //  THE STRONGEST PLACE is a peak between the nodes of any raster. The density f is a sum of w cosh(κ x·v), convex in x, and two facts follow:
 //    * going from x to ∇f/|∇f| never makes f smaller, so repeating that climbs to a peak;
 //    * at an angle r from a peak f is at least exp(-κ (1 - cos r)) of it, by Jensen's inequality.
-//  So of nodes σ/2 apart, which leave no place farther than r = σ/√8 away, only those that reach 94 % of the best place found can lie beside a better peak.
+//  So of nodes σ/2 apart, which leave no place farther than r = σ/√8 away, only those that reach 94 % of the best place found can lie beside a better
+//  peak. In a figure without texture these are hundreds, most of them on the way up to the same few peaks, so only a node that no neighbour beats climbs.
+//  Where a peak's own node has a denser neighbour on the way up to another peak, that other one is found; it is at most the same 6 % lower.
 //
 //  Reference: tools/pins/orix/strongest-by-chance-pins.py, the same turns in NumPy with every direction by itself (docs/parity.md).
 //
@@ -38,7 +41,8 @@ extension SphericalDensity {
 
     func strongest(_ nodes: PeakNodes, densities: [Double]) -> Place? {
         var best: Place?
-        for k in densities.indices.sorted(by: { densities[$0] > densities[$1] }) where densities[k] > 0 {
+        let tops = densities.indices.filter { k in densities[k] > 0 && !nodes.neighbours(of: k).contains { densities[$0] > densities[k] } }
+        for k in tops.sorted(by: { densities[$0] > densities[$1] }) {
             if let best, densities[k] < nodes.leastShare * best.density { break }
             let peak = climb(from: Place(direction: nodes.directions[k], density: densities[k]))
             if peak.density > best?.density ?? 0 { best = peak }
@@ -65,25 +69,52 @@ nonisolated struct PeakNodes: Sendable {
     let directions: [SIMD3<Double>]
     /// The share of a peak that the node next to it reaches at least.
     let leastShare: Double
+    /// The nodes beside each, up to eight, -1 where there is none. One that is missing, over the rim or outside the sector, only makes one more node climb.
+    private let beside: [SIMD8<Int32>]
 
     init(sigma: Double, laue: PointGroup?) {
         // A node stands for a patch at most `side` high and wide, so nothing in it is farther away than side / √2.
         let rings = Int((360 / sigma).rounded(.up)), side = .pi / Double(rings), reach = side / 2.0.squareRoot()
         // A hair less, for the kernels that are left out.
         leastShare = exp(-SphericalDensity.kappa(sigma: sigma) * (1 - cos(reach))) - 1e-3
-        // Without a name a group may be given in other axes than orix's table, whose sector this is; both ends of an axis read the same in any group.
-        let sector = laue.flatMap { $0.name == nil ? nil : $0.fundamentalSector.normals.map(Vector3.unit) } ?? [Vector3.z]
-        var directions: [SIMD3<Double>] = []
+        let sector = Self.sector(of: laue)
+        var directions: [SIMD3<Double>] = [], numbers: [[Int32]] = []
         for ring in 0..<rings {
             let tilt = (Double(ring) + 0.5) * side
             // The ring's widest circle sets its number of nodes.
             let widest = sin(min(max(.pi / 2, Double(ring) * side), Double(ring + 1) * side)), count = max(Int((2 * .pi * widest / side).rounded(.up)), 1)
-            for n in 0..<count {
+            numbers.append((0..<count).map { n in
                 let turn = 2 * Double.pi * Double(n) / Double(count), node = SIMD3(sin(tilt) * cos(turn), sin(tilt) * sin(turn), cos(tilt))
-                if sector.allSatisfy({ Vector3.dot($0, node) >= -sin(reach) }) { directions.append(node) }
+                guard sector.allSatisfy({ Vector3.dot($0, node) >= -sin(reach) }) else { return -1 }
+                directions.append(node)
+                return Int32(directions.count - 1)
+            })
+        }
+        var beside = [SIMD8<Int32>](repeating: SIMD8(repeating: -1), count: directions.count)
+        for (ring, row) in numbers.enumerated() {
+            for (n, node) in row.enumerated() where node >= 0 {
+                var found: [Int32] = [row[(n + 1) % row.count], row[(n + row.count - 1) % row.count]]
+                for other in [ring - 1, ring + 1] where numbers.indices.contains(other) {
+                    let near = numbers[other], at = Int((Double(n) / Double(row.count) * Double(near.count)).rounded())
+                    for step in -1...1 { found.append(near[(at + step + near.count) % near.count]) }
+                }
+                for (k, neighbour) in found.enumerated() where neighbour != node { beside[Int(node)][k] = neighbour }
             }
         }
         self.directions = directions
+        self.beside = beside
+    }
+
+    func neighbours(of node: Int) -> [Int] {
+        let near = beside[node]
+        return near.indices.compactMap { near[$0] < 0 ? nil : Int(near[$0]) }
+    }
+
+    /// The edges of the group's sector, or the upper half of the sphere. The sectors are those of orix's table: a group that is not in it, or stands in
+    /// other axes under the name of one that is, as the Laue group of 312 does, has none. Both ends of an axis read the same in any group.
+    private static func sector(of laue: PointGroup?) -> [SIMD3<Double>] {
+        guard let laue, let name = laue.name, PointGroup.named(name)?.tuples == laue.tuples else { return [Vector3.z] }
+        return laue.fundamentalSector.normals.map(Vector3.unit)
     }
 }
 
@@ -105,6 +136,20 @@ public nonisolated struct StrongestByChance: Sendable, Equatable {
 
     /// The strongest density of every random turn, rising.
     public let densities: [Double]
+    /// The same in the order of the turns, which are the same ones for every figure of a call.
+    private let byTurn: [Double]
+
+    init(byTurn: [Double]) {
+        self.byTurn = byTurn
+        densities = byTurn.sorted()
+    }
+
+    /// Several figures of one call looked at together: of every turn the strongest place in any of them. The strongest measured place of them all is
+    /// compared with this limit; compared with its own figure's limit, one of several passes by chance more often.
+    public static func ofAll(_ figures: [StrongestByChance]) -> StrongestByChance? {
+        guard let first = figures.first, figures.allSatisfy({ $0.byTurn.count == first.byTurn.count }) else { return nil }
+        return StrongestByChance(byTurn: first.byTurn.indices.map { turn in figures.reduce(0) { max($0, $1.byTurn[turn]) } })
+    }
 
     /// The density that at least this share of the turns stay at or below: 0.95 for the usual limit.
     public func limit(_ share: Double = 0.95) -> Double {
@@ -114,7 +159,7 @@ public nonisolated struct StrongestByChance: Sendable, Equatable {
         return densities[Int(min(max((share * count - 1e-9).rounded(.up), 1), count)) - 1]
     }
 
-    /// The share of turns whose strongest place is at least this dense: 0 to 1, NaN for NaN.
+    /// The share of turns whose strongest place is at least this dense: 0 to 1, NaN for NaN. 0 of 1000 turns does not mean never: say below 1 in 1000.
     public func share(atLeast density: Double) -> Double {
         density.isNaN ? .nan : Double(densities.count { $0 >= density }) / Double(densities.count)
     }
@@ -130,8 +175,12 @@ extension PoleFigures {
     }
 
     /// How strong each figure's strongest place is by chance: the map's own grains, turned at random `turns` times. A measured strongest place
-    /// (`SphericalDensity.strongest()` at the same `sigma`) above the `limit()` is more than chance in 95 of 100 cases, for that one figure: with several
-    /// looked at together it is more likely that one of them passes.
+    /// (`SphericalDensity.strongest()` at the same `sigma`) is compared with the `limit()`: a map without texture stays at or below it in about 95 of 100
+    /// cases. That holds for one figure; for several looked at together take `StrongestByChance.ofAll(_:)`.
+    ///
+    /// The cost is that of `turns` figures. 1000 turns of a cubic pole figure of three poles took 3 s for 48 grains, one minute for 2,000 and four for 20,000
+    /// at a `sigma` of 5° on four cores of a Linux machine, about twice that at 2°; an inverse one a third of it from 2,000 grains on. So give it grains, not
+    /// map points.
     ///
     /// - Parameters:
     ///   - grains: One mean orientation per grain, and the crystal's group.
@@ -140,7 +189,7 @@ extension PoleFigures {
     ///     Twins turned singly give too low a limit.
     ///   - seed: The same seed gives the same turns, on any number of cores.
     /// - Returns: One per figure, in their order.
-    /// - Throws: `CancellationError` once the task is cancelled, a few turns later.
+    /// - Throws: `CancellationError` once the task is cancelled, when the turns under way are done, one for each core.
     @concurrent public static func strongestByChance(_ grains: Orientations, weights: [Double]? = nil, together: [Int]? = nil, figures: [Figure], sigma: Double = 5,
                                                      turns: Int = 1000, seed: UInt64 = 0) async throws -> [StrongestByChance] {
         let shares = try SphericalDensity.shares(weights, of: grains.count)
@@ -155,18 +204,25 @@ extension PoleFigures {
         }
         let turned = try figures.map { try TurnedFigure($0, grains: grains, shares: shares, bodies: bodies, sigma: sigma) }
         let count = numbers.count, cores = ProcessInfo.processInfo.activeProcessorCount
-        let densities = Mutex([[Double]](repeating: [Double](repeating: 0, count: turns), count: figures.count))
-        // A few turns for each core at a time: in between the task stops when it is cancelled, and lets others on.
-        for first in stride(from: 0, to: turns, by: 4 * cores) {
-            try Task.checkCancellation()
-            DispatchQueue.concurrentPerform(iterations: min(4 * cores, turns - first)) { k in
-                let rotations = RandomTurns.rotations(count, seed: seed, turn: first + k)
-                let strongest = turned.map { $0.strongest(turnedBy: rotations) }
-                densities.withLock { for (n, density) in strongest.enumerated() { $0[n][first + k] = density } }
+        let densities = Mutex([[Double]](repeating: [Double](repeating: 0, count: turns), count: figures.count)), stopped = Atomic(false)
+        try await withTaskCancellationHandler {
+            // A few turns for each core at a time, to let other tasks on in between.
+            for first in stride(from: 0, to: turns, by: 4 * cores) {
+                try Task.checkCancellation()
+                DispatchQueue.concurrentPerform(iterations: min(4 * cores, turns - first)) { k in
+                    guard !stopped.load(ordering: .relaxed) else { return }
+                    let rotations = RandomTurns.rotations(count, seed: seed, turn: first + k)
+                    let strongest = turned.map { $0.strongest(turnedBy: rotations) }
+                    densities.withLock { for (n, density) in strongest.enumerated() { $0[n][first + k] = density } }
+                }
+                await Task.yield()
             }
-            await Task.yield()
+            // The last turns may have been left out.
+            try Task.checkCancellation()
+        } onCancel: {
+            stopped.store(true, ordering: .relaxed)
         }
-        return densities.withLock { $0.map { StrongestByChance(densities: $0.sorted()) } }
+        return densities.withLock { $0.map { StrongestByChance(byTurn: $0) } }
     }
 }
 

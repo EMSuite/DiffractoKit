@@ -52,6 +52,10 @@ struct StrongestByChanceTests {
             }).max())
             #expect(place.density >= best * (1 - 1e-4) && place.density < best * (sigma < 5 ? 1.05 : 1.006), "\(place.density) for \(best)")
         }
+        // Flat, with many peaks of nearly the same height.
+        let flat = try SphericalDensity(RandomTurns.rotations(3000, seed: 9, turn: 0).map { $0 * Vector3.z }, sigma: sigma), top = try #require(flat.strongest())
+        let nodes = PeakNodes(sigma: max(sigma / 4, 1), laue: nil)
+        #expect(try top.density >= #require(flat.values(at: nodes.directions).max()) * (1 - 1e-4), "\(top.density)")
         #expect(try SphericalDensity([]).strongest() == nil)
         #expect(try SphericalDensity([Vector3.z], weights: [0]).strongest() == nil)
     }
@@ -69,6 +73,39 @@ struct StrongestByChanceTests {
                 let nearest = copies.map { abs(Vector3.dot($0 * Vector3.unit(pole), place.direction)) }.max() ?? 0
                 #expect(nearest > 1 - 1e-9, "\(pole): \(place.direction)")
             }
+        }
+    }
+
+    /// One pole in every group of the table, and in the Laue group of m, which has no name. The Laue groups of 211, m11 and 312 have the name of one that
+    /// stands in other axes; its sector and the copies of that would leave out half of the sphere.
+    @Test func aPoleIsFoundInEveryGroup() throws {
+        for (n, group) in PointGroup.groups.enumerated() {
+            for pole in RandomTurns.rotations(25, seed: UInt64(n), turn: 2).map({ $0 * Vector3.z }) + [SIMD3(0.306, 0.611, 0.730)] {
+                let density = try SphericalDensity([pole], group: group, sigma: 3)
+                let found = try #require(density.strongest(), "\(group): nothing for \(pole)").density
+                #expect(found >= density.value(at: pole) * (1 - 1e-6), "\(group), \(pole): \(found)")
+            }
+        }
+    }
+
+    /// The figures an app measures, of grains turned by hand and weighted, have the strongest places that the test gives for these turns.
+    @Test func theMeasuredFigureIsReadAsTheTurnedOnesAre() async throws {
+        for group in [PointGroup.oh, PointGroup.d6h, PointGroup.d3d] {
+            let grains = Self.grains(24, seed: 6, group: group), weights = (0..<24).map { Double(1 + $0 * $0 % 17) }, bodies = (0..<24).map { $0 / 2 }
+            let chance = try await PoleFigures.strongestByChance(grains, weights: weights, together: bodies, figures: [.poles(Self.cube), .sampleDirection(Vector3.x)],
+                                                                 sigma: 8, turns: 12, seed: 4)
+            var poles: [Double] = [], directions: [Double] = []
+            for turn in 0..<12 {
+                let turns = RandomTurns.rotations(12, seed: 4, turn: turn)
+                let turned = Orientations(quaternions: grains.quaternions.enumerated().map { (Rotation($1) * turns[bodies[$0]].inverse).q }, symmetry: group)
+                poles.append(try #require(PoleFigures.sphericalPoleFigure(turned, poles: Self.cube, weights: weights, sigma: 8).strongest()).density)
+                directions.append(try #require(PoleFigures.sphericalInversePoleFigure(turned, sampleDirection: Vector3.x, group: group, weights: weights, sigma: 8).strongest()).density)
+            }
+            for (ours, byHand) in zip(chance[0].densities + chance[1].densities, poles.sorted() + directions.sorted()) {
+                #expect(abs(ours / byHand - 1) < 1e-9, "\(group): \(ours) for \(byHand)")
+            }
+            // Together: turn by turn the stronger of the two.
+            #expect(try zip(#require(StrongestByChance.ofAll(chance)).densities, zip(poles, directions).map { max($0, $1) }.sorted()).allSatisfy { abs($0 / $1 - 1) < 1e-9 })
         }
     }
 
@@ -131,9 +168,10 @@ struct StrongestByChanceTests {
     }
 
     @Test func aLimitIsOneOfTheTurnsAndAShareCountsThem() {
-        let chance = StrongestByChance(densities: (1...1000).map(Double.init))
+        let chance = StrongestByChance(byTurn: (1...1000).map(Double.init))
         #expect(chance.limit() == 950 && chance.limit(0.99) == 990 && chance.limit(1) == 1000 && chance.limit(0) == 1 && chance.limit(.nan).isNaN)
-        #expect(StrongestByChance(densities: (1...100).map(Double.init)).limit() == 95 && StrongestByChance(densities: [7]).limit() == 7)
+        #expect(StrongestByChance(byTurn: (1...100).map(Double.init)).limit() == 95 && StrongestByChance(byTurn: [7]).limit() == 7)
+        #expect(StrongestByChance.ofAll([]) == nil && StrongestByChance.ofAll([chance, StrongestByChance(byTurn: [7])]) == nil)
         #expect(chance.share(atLeast: 951) == 0.05 && chance.share(atLeast: 0) == 1 && chance.share(atLeast: 1001) == 0 && chance.share(atLeast: .nan).isNaN)
     }
 
