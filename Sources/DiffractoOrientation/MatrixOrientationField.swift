@@ -404,6 +404,8 @@ extension PhaseVectorMatcher {
     /// - Parameters:
     ///   - scan: the scan the field was made from, in detector pixels.
     ///   - matcher: the matcher the field was made with.
+    ///   - maximumVectorInvAngstrom: vectors at or beyond it are not used; 0 (the default) uses all. The spots at its edge are left
+    ///     out of the explained-spot test, as `predictedSpotsFound` says.
     ///   - neighbourhoodRadius: r, in positions; 2 is a 5 × 5 window.
     ///   - keepFraction: see step 3; in 0...1.
     ///   - reflections: the matrix crystal's reflections, for the explained-spot test of step 3; nil (the default) leaves

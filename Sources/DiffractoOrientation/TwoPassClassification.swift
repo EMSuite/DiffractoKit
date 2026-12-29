@@ -159,7 +159,7 @@ extension PhaseVectorMatcher {
     ///     (``MatrixOrientationField/correctedOrientations(inPlaneCorrectionsRad:)``).
     ///   - settings: the free search's settings. The classification against the variants uses the same pair radius, cut-off
     ///     and vector limits without the chance guard, which judges a position by itself; `falseDiscoveryRate` judges it with
-    ///     the others.
+    ///     the others. The matrix's spots at the edge of the longest vector are left out of the test for a displaced matrix.
     ///   - matrixReflections: when given, the phase-specific-reflection guard of the classification against the variants is
     ///     applied (the matrix orientations are already corrected, so no further correction is passed).
     ///   - scan: every peak of every position, the matrix's included. When given together with `matrixReflections`, the
