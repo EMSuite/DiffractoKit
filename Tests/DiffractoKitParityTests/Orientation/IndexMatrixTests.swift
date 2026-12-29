@@ -127,6 +127,30 @@ struct IndexMatrixTests {
         }
     }
 
+    /// The patterns as a square camera frame records them, 0.8 Å⁻¹ to each side of a point 0.24 Å⁻¹ off the beam: the spots beyond its edge are not
+    /// missing (`TiltRefinement.swift`). The planted orientation is named on 320 of the 321 patterns with 8 spots or more on the frame, and no wrong one
+    /// stands without a flag. Red when a prediction counts up to the |q| of the longest spot: 251, and 20 wrong ones without a flag.
+    @Test(arguments: IndexMatrix.phases)
+    func aFrameOffTheBeamsCentreMovesNothing(_ name: String) throws {
+        let phase = try #require(IndexMatrix.file.phases.first { $0.name == name })
+        let indexer = try PatternOrientation(structure: IndexMatrix.structure(phase), volts: IndexMatrix.file.volts)
+        let limit = 2 * Double.pi / 180
+        var cases = 0, named = 0
+        for (n, p) in phase.cases.enumerated() {
+            let (spots, intensities) = IndexMatrix.spots(p)
+            let seen = spots.indices.filter { abs(spots[$0].x - 0.2) <= 0.8 && abs(spots[$0].y + 0.13) <= 0.8 }
+            guard seen.count >= 8 else { continue }
+            cases += 1
+            let r = try #require(indexer.index(spots: seen.map { spots[$0] }, intensities: seen.map { intensities[$0] }))
+            let truth = try CrystalOrientation(matrix: IndexMatrix.matrix(p.matrix))
+            func isRight(_ o: IndexedOrientation) -> Bool { indexer.solver.angle(between: o.orientation, and: truth, includingHalfTurn: false) <= limit }
+            if ([r.best] + r.alternatives).contains(where: isRight) { named += 1 }
+            #expect(isRight(r.best) || r.isFlagged(), "\(name) \(n): wrong and not flagged")
+        }
+        print("Index matrix, frame off centre \(name): named in \(named) of \(cases)")
+        #expect(100 * named >= 95 * cases, "\(name): \(named) of \(cases)")
+    }
+
     /// Two grains in one pattern (#312): the strongest 16, 24 or 40 spots of one with the strongest 6, 10 or 10 of another. The grain with more spots is
     /// the best answer or an alternative in 19 of 20 patterns, and an answer that is neither is flagged.
     /// Red before, ranked on the intensities alone: Au, MgO and Fe (108 of 135 named), Zr (55 of 58) and an unflagged answer on TiO2.

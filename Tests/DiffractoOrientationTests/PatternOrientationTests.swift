@@ -235,16 +235,23 @@ import DiffractoOrientation
         }
     }
 
-    /// On an exact zone axis opposite spots are equally strong, so a tilt and its opposite agree equally. Where the best agreement is at a tilt, the
-    /// opposite one is named too, to the 1° that alternatives are apart. Red with the refinement's own answer alone: of the four equal answers of
-    /// rutile [0 1 1] with 40 spots one was missing.
-    @Test(arguments: [38, 40, 42]) func theOppositeTiltIsNamed(_ count: Int) throws {
-        let solver = Self.rutile.solver
-        let truth = try CrystalOrientation(zoneAxis: SIMD3(0, 1, 1), inPlaneAngle: 0, cell: solver.structure.cell)
-        let p = try SpotPattern.simulate(solver.structure, orientation: truth, volts: 200_000, kMax: 1.2).spots.sorted { $0.intensity > $1.intensity }.prefix(count)
-        let r = try #require(Self.rutile.index(spots: p.map(\.position), intensities: p.map(\.intensity)))
+    /// A foil bent to both sides of a zone axis shows a tilt and its opposite in one pattern, so opposite spots are equally strong and both tilts agree
+    /// equally: alpha-quartz down [0 0 1], 1.5° to each side, the strongest 20 spots. Every orientation named has its opposite named too, to the 1° that
+    /// alternatives are apart. Red with the refinement's own answer alone: three of the four.
+    @Test func theOppositeTiltIsNamed() throws {
+        let solver = Self.quartz.solver
+        let onAxis = try CrystalOrientation(zoneAxis: SIMD3(0, 0, 1), inPlaneAngle: 0, cell: solver.structure.cell)
+        let tilt = SIMD2(0.8, 0.6) * 1.5 * Self.degree
+        var spots: [SimulatedSpot] = [], intensities: [Double] = []
+        for side in [tilt, -tilt] {
+            for s in try SpotPattern.simulate(solver.structure, orientation: onAxis.tilted(by: side), volts: 200_000, kMax: 1.2).spots {
+                if let i = spots.firstIndex(where: { $0.hkl == s.hkl }) { intensities[i] += s.intensity } else { spots.append(s); intensities.append(s.intensity) }
+            }
+        }
+        let order = spots.indices.sorted { intensities[$0] > intensities[$1] }.prefix(20)
+        let r = try #require(Self.quartz.index(spots: order.map { spots[$0].position }, intensities: order.map { intensities[$0] }))
         let named = ([r.best] + r.alternatives).map(\.orientation)
-        let axes = solver.rotations.flatMap { [$0 * truth.matrix.columns.2, -1 * ($0 * truth.matrix.columns.2)] }
+        let axes = solver.rotations.flatMap { [$0 * onAxis.matrix.columns.2, -1 * ($0 * onAxis.matrix.columns.2)] }
         for o in named {
             let beam = o.matrix.columns.2
             let axis = axes.max { simd_dot($0, beam) < simd_dot($1, beam) } ?? beam

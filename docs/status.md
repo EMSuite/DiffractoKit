@@ -82,7 +82,8 @@ Live:
   cannot decide (an alternative, or a tilt the intensities fix poorly). Orientations that fit equally come in a fixed
   order, a convention, so rounding does not choose the first answer. Checked beside py4DSTEM's own match on simulated
   foils with dynamical intensities: closer to the truth in the median, but with a parallel beam about one unflagged
-  answer in four is still more than 2° off.
+  answer in five is still more than 2° off. A spot counts as missing only where the camera surely recorded, inside the
+  outline of the measured spots, so a square frame or a beam off its centre does not tilt the answer.
   A pattern the detector stretches by a few percent (the projector's elliptical distortion) matches at no scale;
   `index(spots:intensities:stretchLimit:)` measures the stretch on the spots, takes it out where that explains more, and
   returns it (`PatternStretch`).

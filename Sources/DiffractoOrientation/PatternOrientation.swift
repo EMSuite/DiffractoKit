@@ -100,7 +100,7 @@ public struct PatternOrientationResult: Sendable, Equatable {
     /// The answer is flagged: an alternative exists (the pattern cannot tell orientations apart), or the tilt is spread wider
     /// than the limit (the intensities fix it poorly). On the kinematic planted sets of one crystal no answer more than 2° off is
     /// unflagged (P45, P59), and none with a stretch taken out (P62). A foil's dynamical intensities are harder: of the unflagged
-    /// answers on simulated 300 Å foils (P65) about one in four is more than 2° off with a parallel beam, one in forty with
+    /// answers on simulated 300 Å foils (P65) about one in five is more than 2° off with a parallel beam, one in forty with
     /// 1° of precession. The spots of a second grain can make an unflagged answer wrong as well (P59, P65).
     public func isFlagged(tiltSpreadLimit: Double = PatternOrientation.Settings.defaultTiltSpreadLimit) -> Bool {
         !alternatives.isEmpty || !(best.tiltSpread <= tiltSpreadLimit)

@@ -320,7 +320,7 @@ public struct ZoneAxisSolver: Sendable {
     }
 
     /// The indices of `spots`, the shortest first. In a pattern as exact as a simulated one many are equally long, and rounding must not choose which come
-    /// first: a millionth of the spot's place along one fixed direction, which is no symmetry direction of a pattern, orders those.
+    /// first: a millionth of the spot's place along one fixed direction orders those. (It fails only where that direction is itself a mirror line of the pattern.)
     package static func shortestFirst(_ spots: [SIMD2<Double>]) -> [Int] {
         let key = spots.map { simd_length($0) + 1e-6 * simd_dot($0, SIMD2(0.83, 0.557)) }
         return spots.indices.sorted { key[$0] < key[$1] }
