@@ -61,7 +61,8 @@ public nonisolated enum PoleFigures {
 
     /// The pole figure of one family: orix's `pole_density_function` of the sample directions on a hemisphere. The directions are
     /// binned as they are made, not held (N × |poles| vectors, #621): the same counts as `PoleDensityFunction.counts` of
-    /// `sampleDirections`, in the same order, each bin a sum of ones.
+    /// `sampleDirections`, in the same order, each bin a sum of ones. As in orix, a pole within some 10° of the centre reads
+    /// wrong, in the centre itself far too low; `sphericalPoleFigure` reads the same everywhere.
     public static func poleFigure(_ orientations: Orientations, poles: [SIMD3<Double>], resolution: Double = 1, sigma: Double = 5,
                                    hemisphere: EqualAreaGrid.Hemisphere = .upper) -> PoleDensityMap {
         let grid = EqualAreaGrid(resolution: resolution, hemisphere: hemisphere)
@@ -75,7 +76,8 @@ public nonisolated enum PoleFigures {
         return PoleDensityFunction.density(counts: counts, resolution: resolution, sigma: sigma, hemisphere: hemisphere)
     }
 
-    /// The inverse pole figure density of one sample direction in `laue`'s fundamental sector.
+    /// The inverse pole figure density of one sample direction in `laue`'s fundamental sector. As in orix, a direction near the pole of the
+    /// projection ([001]) is thinned out; `sphericalInversePoleFigure` reads the same everywhere.
     public static func inversePoleFigure(_ orientations: Orientations, sampleDirection: SIMD3<Double> = Vector3.z, laue: PointGroup,
                                           resolution: Double = 1, sigma: Double = 5) -> PoleDensityMap {
         PoleDensityFunction.compute(crystalDirections(orientations, sampleDirection: sampleDirection), resolution: resolution,
