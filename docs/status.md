@@ -99,8 +99,9 @@ Live:
   colours), `MapAnalysis` (grain table, slip); DefDAP 1.3.1's `GrainMap`, `GrainBoundaries`, `GrainSegmentation`,
   `KernelAverageMisorientation`, `GrainOrientationStatistics` (GOS, GROD), `GrainAnalysis`; orix's `EqualAreaGrid`,
   `PoleDensityFunction` and `PoleFigures`, and the ODF (`OrientationDensity`, MTEX's kernel density, Accelerate); pole figures and
-  inverse pole figures smoothed on the sphere, read at any direction (`SphericalDensity`), and the disorientations of a sample without
-  texture (`RandomDisorientation`, Mackenzie's curve for cubic crystals); DefDAP's
+  inverse pole figures smoothed on the sphere, read at any direction (`SphericalDensity`), how strong their strongest place gets by
+  chance (`PoleFigures.strongestByChance`), and the disorientations of a sample without texture (`RandomDisorientation`, Mackenzie's
+  curve for cubic crystals); DefDAP's
   `SlipSystemSet`, `SlipPhase`, `SlipSystemFile`, `SlipTraceAnalysis` (on `Rotation`), `NyeTensor` (GND density) and
   `DefDAPCrystalStructure`.
 - Orientation symmetry and IPF keys, misorientation between two groups, `Orientation` from Euler angles with `dot`,
