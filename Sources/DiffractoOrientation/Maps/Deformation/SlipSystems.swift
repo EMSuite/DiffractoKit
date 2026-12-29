@@ -212,6 +212,7 @@ public nonisolated struct SlipSystemSet: Sendable, Equatable {
 /// DefDAP's `Phase`: a name, its Laue group (9 hexagonal, 11 cubic), space group and lattice (Å, radians), and the slip
 /// systems DefDAP picks for it (`defaults['slip_system_file']`: hexagonal → `hexagonal_withca`, space group 225 →
 /// `cubic_fcc`, 229 → `cubic_bcc`, any other cubic → none).
+/// A hexagonal phase's systems are in Oxford's axes (`HexagonalAxes.hkl`) only.
 public nonisolated struct SlipPhase: Sendable, Equatable {
     public let name: String
     public let laueGroup: Int

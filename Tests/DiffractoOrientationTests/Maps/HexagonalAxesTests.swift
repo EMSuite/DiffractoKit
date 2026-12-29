@@ -93,4 +93,23 @@ final class HexagonalAxesTests: XCTestCase {
         let nickel = CrystalPhase(name: "Ni", pointGroup: "m-3m")
         XCTAssertEqual(MapAnalysis.slipSystems(.cubicFCC, phase: nickel, axes: .tsl), MapAnalysis.slipSystems(.cubicFCC, phase: nickel))
     }
+
+    /// A grain's slip on an EDAX map is made with EDAX's systems. Mutation: `MapAnalysis.slip` not passing the axes on.
+    func testAMapsSlipIsMadeInItsAxes() throws {
+        let titanium = CrystalPhase(name: "Ti", pointGroup: "6/mmm", lattice: [2.95, 2.95, 4.683, 90, 90, 120])
+        let at = CrystalMap.coordinates(shape: (rows: 4, columns: 4))
+        let euler = SIMD3<Double>(12, 34, 56) * (Double.pi / 180)
+        let map = try CrystalMap(euler: Array(repeating: euler, count: 16), x: at.x, y: at.y, phaseList: PhaseList([(id: 0, phase: titanium)]))
+        let analysis = try MapAnalysis.run(map)
+        let row = try XCTUnwrap(analysis.table.first)
+        let files = [0: SlipSystemFile.hexagonalWithCA]
+        for axes in HexagonalAxes.allCases {
+            let slip = analysis.slip(load: Vector3.x, files: files, phases: map.phases, axes: axes)
+            let systems = try XCTUnwrap(MapAnalysis.slipSystems(.hexagonalWithCA, phase: titanium, axes: axes))
+            let traces = SlipTraceAnalysis.traces(orientation: Rotation(unit: row.orientation), systems: systems)
+            XCTAssertEqual(try XCTUnwrap(slip.first).planes.map(\.traceAngle), traces.map(\.angle), axes.rawValue)
+        }
+        XCTAssertEqual(analysis.slip(load: Vector3.x, files: files, phases: map.phases),
+                       analysis.slip(load: Vector3.x, files: files, phases: map.phases, axes: .hkl))
+    }
 }
