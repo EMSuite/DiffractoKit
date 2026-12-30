@@ -30,14 +30,18 @@ struct SphericalDensityTests {
         return SIMD3(sin(t) * cos(a), sin(t) * sin(a), cos(t))
     }
 
-    /// Each direction alone, so that no cell gathers two: the kernel, its sum over the group and the search for near cells, to 1e-5 of the kernel's top.
+    /// Each direction alone, so that no cell gathers two: the kernel and its sum over the group, to 1e-5 of the kernel's top. Once with every cell looked at
+    /// and once with the search for near cells by ring and azimuth, which a figure of many cells takes.
     @Test func everyDirectionAloneIsSciPysKernel() throws {
         for pin in try Self.pins().cases {
             let group = try #require(PointGroup.named(pin.symbol))
             let at = Self.vectors(pin.at), directions = Self.vectors(pin.directions)
             var sum = [Double](repeating: 0, count: at.count)
             for (v, w) in zip(directions, pin.weights) {
-                let one = try SphericalDensity([v], group: group, sigma: pin.sigma).values(at: at)
+                var alone = try SphericalDensity([v], group: group, sigma: pin.sigma)
+                let one = alone.values(at: at)
+                alone.few = 0
+                for (searched, looked) in zip(alone.values(at: at), one) { #expect(searched == looked, "\(pin.symbol), σ \(pin.sigma)") }
                 for k in sum.indices { sum[k] += w * one[k] }
             }
             let total = pin.weights.reduce(0, +), kappa = pow(180 / (.pi * pin.sigma), 2)

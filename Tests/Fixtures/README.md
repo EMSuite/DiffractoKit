@@ -211,6 +211,7 @@ No fixture is copied from the test data of pymatgen, orix or py4DSTEM.
 | `DiffractoOrientationTests/Fixtures/py4dstem-family-real-pins.json` | 3.9 MB | `tools/pins/orientation-symmetry/family-real-pins.py` |  |
 | `DiffractoOrientationTests/Fixtures/py4dstem-phase-vector-pins.json` | 1.8 MB | `tools/pins/phase-vectors/pins.py` |  |
 | `DiffractoOrientationTests/Fixtures/spherical-density-pins.json` | 95.3 KB | `tools/pins/orix/spherical-density-pins.py` |  |
+| `DiffractoOrientationTests/Fixtures/strongest-by-chance-pins.json` | 15.0 KB | `tools/pins/orix/strongest-by-chance-pins.py` |  |
 | `DiffractoOrientationTests/Fixtures/symmetry-pins.json` | 397.2 KB | `tools/pins/cif-symmetry/pins.py`, `tools/pins/orix/ipf-pins.py`, `tools/pins/orientation-symmetry/color-table.py` +2 |  |
 | `DiffractoOrientationTests/Fixtures/trigonal-pins.json` | 14.0 KB | `tools/pins/orix/ipf-pins.py`, `tools/pins/orientation-symmetry/trigonal-pins.py` |  |
 | `DiffractoScatteringTests/Fixtures/numpy-structure-factor-pins.json` | 1.6 MB | `tools/pins/structure-factors/pins.py`, `tools/pins/ring-indexing/pins.py`, `tools/pins/phase-vectors/pins.py` |  |

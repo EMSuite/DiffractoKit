@@ -72,6 +72,7 @@ generators=(
   orix:orix/stereographic-pins.py
   orix:orix/spherical-density-pins.py
   defdap:defdap/hexagonal-axes-pins.py
+  orix:orix/strongest-by-chance-pins.py
   pymatgen:tilt-planner/planted.py
   py4dstem:orientation-symmetry/family-pins.py
   py4dstem:orientation-symmetry/family-real-pins.py
