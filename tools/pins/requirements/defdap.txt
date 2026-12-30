@@ -1,0 +1,4 @@
+# The DefDAP oracle (Python 3.12): tools/pins/defdap. Venv: ../References/python/defdap (see CONTRIBUTING.md).
+DefDAP==1.3.1
+numpy==2.5.5
+scipy==1.18.1

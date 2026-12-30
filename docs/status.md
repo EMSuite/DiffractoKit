@@ -101,7 +101,7 @@ Live:
   `PoleDensityFunction` and `PoleFigures`, and the ODF (`OrientationDensity`, MTEX's kernel density, Accelerate); pole figures and
   inverse pole figures smoothed on the sphere, read at any direction (`SphericalDensity`), and the disorientations of a sample without
   texture (`RandomDisorientation`, Mackenzie's curve for cubic crystals); DefDAP's
-  `SlipSystemSet`, `SlipPhase`, `SlipSystemFile`, `SlipTraceAnalysis` (on `Rotation`), `NyeTensor` (GND density) and
+  `SlipSystemSet`, `SlipPhase`, `SlipSystemFile`, `HexagonalAxes` (Oxford's or EDAX's), `SlipTraceAnalysis` (on `Rotation`), `NyeTensor` (GND density) and
   `DefDAPCrystalStructure`.
 - Orientation symmetry and IPF keys, misorientation between two groups, `Orientation` from Euler angles with `dot`,
   `dotOuter` and `distanceMatrix`, orientation-relationship variants (beta'' in Al: 12), orientation-map planes.

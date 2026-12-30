@@ -9,7 +9,7 @@
 //  A file holds a comment line, a line of trace colours, then one slip system per line: plane normal then slip direction,
 //  three Miller indices each for cubic crystals, four Miller-Bravais indices for hexagonal ones. Cubic vectors are the indices
 //  normalised; hexagonal ones go through DefDAP's orthonormalisation in the Oxford (HKL) convention, x ∥ [10-10] and
-//  y ∥ [-12-10] (`defaults['crystal_ortho_conv'] = 'hkl'`): planes by the reciprocal-lattice matrix Q, directions by the
+//  y ∥ [-12-10] (`defaults['crystal_ortho_conv'] = 'hkl'`), or in EDAX's, x ∥ [2-1-10] (`'tsl'`, `HexagonalAxes`): planes by the reciprocal-lattice matrix Q, directions by the
 //  lattice matrix L of a = b = 1, c = c/a, γ = 120°. Systems are grouped by slip plane in file order (`group_by='plane'`, the
 //  default); the colours pair with the groups by position, as DefDAP's `zip` does, so a file with fewer colours than groups
 //  (`cubic_bcc` has 12 for 30) leaves the last groups without one. Parity: `m5/slip-ti` and `m5/slip-sdss`, unit vectors
@@ -60,11 +60,20 @@ public nonisolated enum SlipCrystal: Sendable, Equatable {
     }
 }
 
+/// How a hexagonal crystal's own x and y lie on its lattice, by DefDAP's names (`defaults['crystal_ortho_conv']`): what an orientation's
+/// Bunge angles are measured against, and the makers of EBSD files differ. Cubic crystals are the same in both.
+public nonisolated enum HexagonalAxes: String, Sendable, CaseIterable {
+    /// Oxford's (HKL's): x along [10-10], y along [-12-10]. DefDAP's default.
+    case hkl
+    /// EDAX TSL's, and orix's: x along a, [2-1-10], y along [01-10].
+    case tsl
+}
+
 /// DefDAP's lattice matrices (`create_l_matrix`, `create_q_matrix`), row-major 3 x 3.
 nonisolated enum DefDAPLattice {
-    /// `create_l_matrix(a, b, c, alpha, beta, gamma, 'hkl')`: Randle and Engler's L, with the Oxford swap of the first two
-    /// rows' first two entries and entries below 1e-10 set to 0.
-    static func lMatrix(a: Double, b: Double, c: Double, alpha: Double, beta: Double, gamma: Double) -> [Double] {
+    /// `create_l_matrix(a, b, c, alpha, beta, gamma, convention)`: Randle and Engler's L, for `hkl` with the Oxford swap of the first
+    /// two rows' first two entries, and entries below 1e-10 set to 0.
+    static func lMatrix(a: Double, b: Double, c: Double, alpha: Double, beta: Double, gamma: Double, axes: HexagonalAxes = .hkl) -> [Double] {
         let ca = cos(alpha), cb = cos(beta), cg = cos(gamma), sg = sin(gamma)
         var l = [Double](repeating: 0, count: 9)
         l[0] = a
@@ -73,12 +82,14 @@ nonisolated enum DefDAPLattice {
         l[4] = b * sg
         l[5] = c * (ca - cb * cg) / sg
         l[8] = c * (1 + 2 * ca * cb * cg - ca * ca - cb * cb - cg * cg).squareRoot() / sg
-        // OI/HKL: swap 00 with 11 and 01 with 10.
-        let t1 = l[0], t2 = l[3]
-        l[0] = l[4]
-        l[3] = l[1]
-        l[4] = t1
-        l[1] = t2
+        if axes == .hkl {
+            // OI/HKL: swap 00 with 11 and 01 with 10.
+            let t1 = l[0], t2 = l[3]
+            l[0] = l[4]
+            l[3] = l[1]
+            l[4] = t1
+            l[1] = t2
+        }
         return l.map { abs($0) < 1e-10 ? 0 : $0 }
     }
 
@@ -96,8 +107,8 @@ nonisolated enum DefDAPLattice {
     }
 
     /// L and Q of DefDAP's hexagonal slip systems: a = b = 1, c = c/a, α = β = 90°, γ = 120°.
-    static func hexagonal(cOverA: Double) -> (l: [Double], q: [Double]) {
-        let l = lMatrix(a: 1, b: 1, c: cOverA, alpha: Double.pi / 2, beta: Double.pi / 2, gamma: Double.pi * 2 / 3)
+    static func hexagonal(cOverA: Double, axes: HexagonalAxes = .hkl) -> (l: [Double], q: [Double]) {
+        let l = lMatrix(a: 1, b: 1, c: cOverA, alpha: Double.pi / 2, beta: Double.pi / 2, gamma: Double.pi * 2 / 3, axes: axes)
         return (l, qMatrix(l))
     }
 }
@@ -130,13 +141,13 @@ public nonisolated struct SlipSystemSet: Sendable, Equatable {
         case notValid(line: Int)
     }
 
-    /// `SlipSystem.load(name, crystal_structure, c_over_a)`: one of DefDAP's files.
-    public static func load(_ file: SlipSystemFile, crystal: SlipCrystal) throws -> SlipSystemSet {
-        try parse(file.text, crystal: crystal)
+    /// `SlipSystem.load(name, crystal_structure, c_over_a)`: one of DefDAP's files, in the crystal axes the orientations are given in.
+    public static func load(_ file: SlipSystemFile, crystal: SlipCrystal, axes: HexagonalAxes = .hkl) throws -> SlipSystemSet {
+        try parse(file.text, crystal: crystal, axes: axes)
     }
 
     /// `SlipSystem.load` on a file's text: skip the comment, read the colours, one system per non-empty line, group by plane.
-    public static func parse(_ text: String, crystal: SlipCrystal) throws -> SlipSystemSet {
+    public static func parse(_ text: String, crystal: SlipCrystal, axes: HexagonalAxes = .hkl) throws -> SlipSystemSet {
         let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map { String($0) }
         let colours = lines.count > 1
             ? lines[1].trimmingCharacters(in: .whitespacesAndNewlines).split(separator: ",", omittingEmptySubsequences: false).map(String.init)
@@ -149,7 +160,7 @@ public nonisolated struct SlipSystemSet: Sendable, Equatable {
             hex = nil
         case .hexagonal(let cOverA):
             size = 4
-            hex = DefDAPLattice.hexagonal(cOverA: cOverA)
+            hex = DefDAPLattice.hexagonal(cOverA: cOverA, axes: axes)
         }
         var systems: [SlipSystem] = []
         for (n, line) in lines.enumerated().dropFirst(2) {
@@ -201,6 +212,7 @@ public nonisolated struct SlipSystemSet: Sendable, Equatable {
 /// DefDAP's `Phase`: a name, its Laue group (9 hexagonal, 11 cubic), space group and lattice (Å, radians), and the slip
 /// systems DefDAP picks for it (`defaults['slip_system_file']`: hexagonal → `hexagonal_withca`, space group 225 →
 /// `cubic_fcc`, 229 → `cubic_bcc`, any other cubic → none).
+/// A hexagonal phase's systems are in Oxford's axes (`HexagonalAxes.hkl`) only.
 public nonisolated struct SlipPhase: Sendable, Equatable {
     public let name: String
     public let laueGroup: Int
